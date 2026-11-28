@@ -43,6 +43,9 @@ public class TtcDbInitializer(
             .Select(w => w.Name)
             .ToHashSet();
 
+        var pathToAdd = new List<TtcPath>();
+        var pathToUpdate = new List<TtcPath>();
+
         foreach (var record in records)
         {
             if (record.FirstApproachWindow != null && !windowNames.Contains(record.FirstApproachWindow))
@@ -50,13 +53,7 @@ public class TtcDbInitializer(
                 throw new InvalidOperationException(
                     $"TTC列番窓 '{record.FirstApproachWindow}' が見つかりません。TTC進路の第一接近窓 (TTC進路: '{record.Name}') の初期化に失敗しました。");
             }
-        }
 
-        var pathToAdd = new List<TtcPath>();
-        var pathToUpdate = new List<TtcPath>();
-
-        foreach (var record in records)
-        {
             if (existingPathByName.TryGetValue(record.Name, out var existingPath))
             {
                 if (
