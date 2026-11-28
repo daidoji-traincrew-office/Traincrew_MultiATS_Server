@@ -14,6 +14,7 @@ public class TtcPathCsv
     public required int DefineOrderTrackCircuitCount { get; set; }
     public required List<string> ApproachTrackCircuits { get; set; }
     public required List<string> Predecessor { get; set; }
+    public string? FirstApproachWindow { get; set; } // 第一接近窓(列が無い・空・「なし」なら null)
 }
 
 public sealed class TtcPathCsvMap : ClassMap<TtcPathCsv>
@@ -37,6 +38,16 @@ public sealed class TtcPathCsvMap : ClassMap<TtcPathCsv>
         Map(m => m.DefineOrderTrackCircuitCount).Name("順序断定回路数");
         Map(m => m.ApproachTrackCircuits).Convert(row => GetList(row, ApproachTrackCircuitFields));
         Map(m => m.Predecessor).Convert(row => GetList(row, PredecessorFields));
+        Map(m => m.FirstApproachWindow).Convert(GetFirstApproachWindow);
+    }
+
+    private static string? GetFirstApproachWindow(ConvertFromStringArgs row)
+    {
+        return row.Row.TryGetField<string>("第一接近窓", out var value)
+               && !string.IsNullOrWhiteSpace(value)
+               && value != "なし"
+            ? value
+            : null;
     }
     
     private static TtcPathType GetType(ConvertFromStringArgs row)

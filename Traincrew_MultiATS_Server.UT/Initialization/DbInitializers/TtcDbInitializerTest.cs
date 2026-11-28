@@ -44,6 +44,7 @@ public class TtcDbInitializerTest
         _pathCsvLoaderMock = new(_pathCsvLoaderLoggerMock.Object);
         _windowCsvLoaderMock = new(_windowCsvLoaderLoggerMock.Object);
         _windowLinkCsvLoaderMock = new(_windowLinkCsvLoaderLoggerMock.Object);
+        _ttcWindowRepositoryMock.Setup(r => r.GetAll(It.IsAny<CancellationToken>())).ReturnsAsync([]);
     }
 
     private TtcDbInitializer CreateInitializer()
@@ -693,7 +694,8 @@ public class TtcDbInitializerTest
         List<string>? routes = null,
         List<string>? approach = null,
         List<string>? predecessor = null,
-        string station = "TH58")
+        string station = "TH58",
+        string? firstApproachWindow = null)
     {
         return new TtcPathCsv
         {
@@ -705,12 +707,14 @@ public class TtcDbInitializerTest
             TargetRoutes = routes ?? [],
             DefineOrderTrackCircuitCount = 1,
             ApproachTrackCircuits = approach ?? [],
-            Predecessor = predecessor ?? []
+            Predecessor = predecessor ?? [],
+            FirstApproachWindow = firstApproachWindow
         };
     }
 
     private static TtcPath PathEntity(ulong id, string name, string station = "TH58", string source = "1番",
-        string target = "2番", TtcPathType type = TtcPathType.Departure, int count = 1)
+        string target = "2番", TtcPathType type = TtcPathType.Departure, int count = 1,
+        string? firstApproachWindow = null)
     {
         return new TtcPath
         {
@@ -720,7 +724,8 @@ public class TtcDbInitializerTest
             SourceTrack = source,
             TargetTrack = target,
             Type = type,
-            DefineOrderTrackCircuitCount = count
+            DefineOrderTrackCircuitCount = count,
+            FirstApproachWindowName = firstApproachWindow
         };
     }
 
@@ -786,6 +791,75 @@ public class TtcDbInitializerTest
             r => r.SaveAll(It.Is<List<TtcPath>>(l => l.Count == 1 && l[0] == existing),
                 It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    [Fact]
+    [DisplayName("TTC進路の第一接近窓がCSVにある場合、新規追加時に入ること")]
+    public async Task InitializeTtcPathAsync_ShouldSetFirstApproachWindow_WhenNew()
+    {
+        _ttcPathRepositoryMock.Setup(r => r.GetAll(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        SetupExistingWindows(Window("TH76_TTC_Down1", ""));
+
+        await CreateInitializer().InitializeTtcPathAsync(
+            [PathCsv("P1", firstApproachWindow: "TH76_TTC_Down1"), PathCsv("P2")],
+            TestContext.Current.CancellationToken);
+
+        _generalRepositoryMock.Verify(
+            r => r.AddAll(It.Is<List<TtcPath>>(l =>
+                    l.Count == 2
+                    && l[0].FirstApproachWindowName == "TH76_TTC_Down1"
+                    && l[1].FirstApproachWindowName == null),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    [DisplayName("既存のTTC進路の第一接近窓がCSVと違う場合、更新されること")]
+    public async Task InitializeTtcPathAsync_ShouldUpdateFirstApproachWindow_WhenChanged()
+    {
+        var existing = PathEntity(1, "P1");
+        SetupPaths(existing);
+        SetupExistingWindows(Window("TH76_TTC_Down1", ""));
+
+        await CreateInitializer().InitializeTtcPathAsync(
+            [PathCsv("P1", firstApproachWindow: "TH76_TTC_Down1")], TestContext.Current.CancellationToken);
+
+        Assert.Equal("TH76_TTC_Down1", existing.FirstApproachWindowName);
+        _generalRepositoryMock.Verify(
+            r => r.SaveAll(It.Is<List<TtcPath>>(l => l.Count == 1 && l[0] == existing),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    [DisplayName("既存のTTC進路に第一接近窓があり、CSVがnullの場合、nullに戻されること")]
+    public async Task InitializeTtcPathAsync_ShouldClearFirstApproachWindow_WhenCsvIsNull()
+    {
+        var existing = PathEntity(1, "P1", firstApproachWindow: "TH76_TTC_Down1");
+        SetupPaths(existing);
+
+        await CreateInitializer().InitializeTtcPathAsync([PathCsv("P1")], TestContext.Current.CancellationToken);
+
+        Assert.Null(existing.FirstApproachWindowName);
+        _generalRepositoryMock.Verify(
+            r => r.SaveAll(It.Is<List<TtcPath>>(l => l.Count == 1 && l[0] == existing),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    [DisplayName("第一接近窓の列番窓が存在しない場合、例外が投げられること")]
+    public async Task InitializeTtcPathAsync_ShouldThrow_WhenFirstApproachWindowNotFound()
+    {
+        _ttcPathRepositoryMock.Setup(r => r.GetAll(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        SetupExistingWindows(Window("TH76_TTC_Down1", ""));
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateInitializer().InitializeTtcPathAsync(
+                [PathCsv("P1", firstApproachWindow: "NonExistentWindow")], TestContext.Current.CancellationToken));
+
+        Assert.Contains("NonExistentWindow", exception.Message);
+        Assert.Contains("TTC列番窓", exception.Message);
     }
 
     // ---- 対応進路 ----
