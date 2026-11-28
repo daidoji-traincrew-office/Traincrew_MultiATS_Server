@@ -776,6 +776,22 @@ public class TtcDbInitializerTest
     }
 
     [Fact]
+    [DisplayName("TTC進路の第一接近窓がCSVと同じ場合、何も書き込まれないこと")]
+    public async Task InitializeTtcPathAsync_ShouldSkip_WhenFirstApproachWindowUnchanged()
+    {
+        SetupPaths(PathEntity(1, "P1", firstApproachWindow: "TH76_TTC_Down1"));
+        SetupExistingWindows(Window("TH76_TTC_Down1", ""));
+
+        await CreateInitializer().InitializeTtcPathAsync(
+            [PathCsv("P1", firstApproachWindow: "TH76_TTC_Down1")], TestContext.Current.CancellationToken);
+
+        _generalRepositoryMock.Verify(
+            r => r.AddAll(It.IsAny<List<TtcPath>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _generalRepositoryMock.Verify(
+            r => r.SaveAll(It.IsAny<List<TtcPath>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     [DisplayName("TTC進路の内容が変わった場合、更新されること")]
     public async Task InitializeTtcPathAsync_ShouldUpdate_WhenChanged()
     {
@@ -1223,5 +1239,53 @@ public class TtcDbInitializerTest
         _ttcPathPredecessorRepositoryMock.Verify(r => r.GetAll(It.IsAny<CancellationToken>()), Times.Once);
         _windowCsvLoaderMock.Verify(l => l.LoadAsync(It.IsAny<CancellationToken>()), Times.Once);
         _windowLinkCsvLoaderMock.Verify(l => l.LoadAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    [DisplayName("InitializeAsync が、列番窓を追加してからTTC進路を追加すること(第一接近窓のFKのため)")]
+    public async Task InitializeAsync_ShouldAddWindowsBeforePaths()
+    {
+        var calls = new List<string>();
+        _generalRepositoryMock
+            .Setup(r => r.AddAll(It.IsAny<List<TtcWindow>>(), It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<TtcWindow>, CancellationToken>((_, _) => calls.Add("Window"))
+            .Returns(Task.CompletedTask);
+        _generalRepositoryMock
+            .Setup(r => r.AddAll(It.IsAny<List<TtcPath>>(), It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<TtcPath>, CancellationToken>((_, _) => calls.Add("Path"))
+            .Returns(Task.CompletedTask);
+        _pathCsvLoaderMock.Setup(l => l.LoadAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([PathCsv("P1", firstApproachWindow: "W1")]);
+        _windowCsvLoaderMock.Setup(l => l.LoadAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([Csv("W1", "")]);
+        _windowLinkCsvLoaderMock.Setup(l => l.LoadAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        // 最初の取得(進路の追加前)は空、以降(子テーブルの初期化)は追加済みの進路を返す
+        _ttcPathRepositoryMock.SetupSequence(r => r.GetAll(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([])
+            .ReturnsAsync([PathEntity(1, "P1")])
+            .ReturnsAsync([PathEntity(1, "P1")])
+            .ReturnsAsync([PathEntity(1, "P1")])
+            .ReturnsAsync([PathEntity(1, "P1")]);
+        _ttcPathRouteRepositoryMock.Setup(r => r.GetAll(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        _ttcPathApproachTrackCircuitRepositoryMock.Setup(r => r.GetAll(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        _ttcPathPredecessorRepositoryMock.Setup(r => r.GetAll(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        // 列番窓がまだDBに無い状態から始める。進路側の検証は、先に追加した窓が見えるものとして扱う
+        _ttcWindowRepositoryMock.SetupSequence(r => r.GetAll(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([])
+            .ReturnsAsync([Window("W1", "")]);
+        _ttcWindowLinkRepositoryMock.Setup(r => r.GetAllLinkPairsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<(string, string)>());
+        _ttcWindowLinkRepositoryMock.Setup(r => r.GetAllTtcWindowLink()).ReturnsAsync([]);
+        _ttcWindowLinkRepositoryMock.Setup(r => r.GetAllTtcWindowLinkRouteConditions()).ReturnsAsync([]);
+        _trackCircuitRepositoryMock.Setup(r => r.GetAllIdForName(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, ulong>());
+        _routeRepositoryMock.Setup(r => r.GetAllIdForName(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, ulong>());
+
+        await CreateInitializer().InitializeAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(["Window", "Path"], calls);
     }
 }
