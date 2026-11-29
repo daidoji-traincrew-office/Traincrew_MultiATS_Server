@@ -29,4 +29,8 @@ public class TtcPath
     // 順序断定回路数
     [Column("define_order_track_circuit_count")]
     public int DefineOrderTrackCircuitCount { get; set; }
+
+    // 第一接近窓(場内の進路に接近する列車を決める列番窓)。なければ null
+    [Column("first_approach_window_name")]
+    public string? FirstApproachWindowName { get; set; }
 }

@@ -234,7 +234,8 @@ CREATE TABLE ttc_path
     source_track                 TEXT                                NOT NULL, -- 元番線
     target_track                 TEXT                                NOT NULL, -- 先番線
     type                         ttc_path_type                       NOT NULL, -- 種類
-    define_order_track_circuit_count INTEGER                         NOT NULL CHECK (define_order_track_circuit_count >= 0) -- 順序断定回路数
+    define_order_track_circuit_count INTEGER                         NOT NULL CHECK (define_order_track_circuit_count >= 0), -- 順序断定回路数
+    first_approach_window_name   VARCHAR(100) REFERENCES ttc_window (name)     -- 第一接近窓(場内の進路に接近する列車を決める列番窓)。なければ NULL
 );
 
 -- TTC進路で構成する進路

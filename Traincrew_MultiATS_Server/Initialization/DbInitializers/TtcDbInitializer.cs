@@ -39,12 +39,21 @@ public class TtcDbInitializer(
     {
         var existingPaths = await ttcPathRepository.GetAll(cancellationToken);
         var existingPathByName = existingPaths.ToDictionary(x => x.Name);
+        var windowNames = (await ttcWindowRepository.GetAll(cancellationToken))
+            .Select(w => w.Name)
+            .ToHashSet();
 
         var pathToAdd = new List<TtcPath>();
         var pathToUpdate = new List<TtcPath>();
 
         foreach (var record in records)
         {
+            if (record.FirstApproachWindow != null && !windowNames.Contains(record.FirstApproachWindow))
+            {
+                throw new InvalidOperationException(
+                    $"TTC列番窓 '{record.FirstApproachWindow}' が見つかりません。TTC進路の第一接近窓 (TTC進路: '{record.Name}') の初期化に失敗しました。");
+            }
+
             if (existingPathByName.TryGetValue(record.Name, out var existingPath))
             {
                 if (
@@ -53,6 +62,7 @@ public class TtcDbInitializer(
                     && existingPath.TargetTrack == record.TargetTrack
                     && existingPath.Type == record.Type
                     && existingPath.DefineOrderTrackCircuitCount == record.DefineOrderTrackCircuitCount
+                    && existingPath.FirstApproachWindowName == record.FirstApproachWindow
                 )
                 {
                     continue;
@@ -63,6 +73,7 @@ public class TtcDbInitializer(
                 existingPath.TargetTrack = record.TargetTrack;
                 existingPath.Type = record.Type;
                 existingPath.DefineOrderTrackCircuitCount = record.DefineOrderTrackCircuitCount;
+                existingPath.FirstApproachWindowName = record.FirstApproachWindow;
                 pathToUpdate.Add(existingPath);
             }
             else
@@ -74,7 +85,8 @@ public class TtcDbInitializer(
                     SourceTrack = record.SourceTrack,
                     TargetTrack = record.TargetTrack,
                     Type = record.Type,
-                    DefineOrderTrackCircuitCount = record.DefineOrderTrackCircuitCount
+                    DefineOrderTrackCircuitCount = record.DefineOrderTrackCircuitCount,
+                    FirstApproachWindowName = record.FirstApproachWindow
                 });
             }
         }
@@ -442,11 +454,12 @@ public class TtcDbInitializer(
         var windowRecords = await windowCsvLoader.LoadAsync(cancellationToken);
         var windowLinkRecords = await windowLinkCsvLoader.LoadAsync(cancellationToken);
 
+        // 第一接近窓が列番窓を参照するため、列番窓を先に入れる
+        await InitializeTtcWindowsAsync(windowRecords, cancellationToken);
         await InitializeTtcPathAsync(pathRecords, cancellationToken);
         await InitializeTtcPathRoutesAsync(pathRecords, cancellationToken);
         await InitializeTtcPathApproachTrackCircuitsAsync(pathRecords, cancellationToken);
         await InitializeTtcPathPredecessorsAsync(pathRecords, cancellationToken);
-        await InitializeTtcWindowsAsync(windowRecords, cancellationToken);
         await InitializeTtcWindowLinksAsync(windowLinkRecords, cancellationToken);
         await InitializeTtcWindowLinkRouteConditionsAsync(windowLinkRecords, cancellationToken);
     }
