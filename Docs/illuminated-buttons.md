@@ -43,7 +43,7 @@ DBのkind列・enum・複合FK・種別CHECKは使わない。ワイヤ互換の
 読み取り時は子定義がちょうど1種類で、共通押下状態と対応する灯状態が揃っているかを確認する。
 不足や重複があれば `InvalidOperationException` とし、一覧・個別参照・押下・灯操作を拒否する。
 一覧取得は連動データ配信の一部なので、不整合が1件あれば既存設備を含むその回の配信も失敗する。
-不正な設備だけを除外する方式への変更は、欠落表示の扱いを含めて採用前に判断する。
+2026-12-01の決定に従い、既存のてこ・着点ボタンと同じ配信の影響範囲を維持する。下記の比較ITで状態欠落時の実挙動を確認した。
 共通押下状態の自動復帰はこの整合性検査に依存せず継続し、灯テーブルには触れない。
 押下・解放は子定義の排他と対応する灯状態の存在をUPDATEの条件に含め、不整合な設備を変更しない。
 正常操作は条件付きUPDATEと応答のSELECTの2コマンドとする。
@@ -158,3 +158,38 @@ Crew/Program.csの同ポリシーはIsSignalmanを要求する。Development以�
 AddSignalRでは詳細例外を有効にする設定はなく、EnableDetailedErrorsの既定値はfalse。
 [ASP.NET Core公式設定資料](https://learn.microsoft.com/en-us/aspnet/core/signalr/configuration?view=aspnetcore-8.0#configure-server-options)に基づく構成確認であり、
 本番の実際の設定や認証往復を確認したものではない。例外を独自のHubExceptionへ変換する処理は追加しない。
+
+
+## 既存設備との状態欠落時の比較
+
+決定原典は[案件正本のPR #8コメント7307568671に基づく決定](https://github.com/TakumiteTudo/hane-fuwa-relay/blob/814305ec9bb2d722b88573d7aac8bb71331e4735/cases/illuminated-buttons.md)。
+main `096e72fe4e6be5e817c6b3fc367a9bd0b3a6ac7c` のてこ・着点ボタンのモデル、リポジトリ、サービス、初期化、配信スケジューラーを確認した。これらの既存動作はPRブランチでも変更していない。
+
+`InterlockingMissingStateTest` は既存CIのWebApplicationFixture・実PostgreSQL・アプリDIを使用する。
+正常な試験専用のてこ、着点ボタン、単灯、上下分割を用意し、まず4種類すべてを含む `DataToInterlocking` が返ることを確認する。
+その後、1種類だけ必要状態を削除する4ケースを比較する。てこ・着点は `IGeneralRepository`、新ボタンは `IIlluminatedButtonRepository` で準備し、
+欠落の作成は既存DbContextのEF操作で行う。異常形と追加の旧設備はトランザクションから外へコミットせず、必ずロールバックする。
+新ボタンは専用名 `IT_MissingState_*` を前後で清掃する。追跡キャッシュを消してDBの取得結果を調べ、復元後の次の取得が成功することも確認する。
+
+| 対象と欠落 | リポジトリの取得結果 | サービスと共通スナップショット |
+| --- | --- | --- |
+| てこの `lever_state` | 定義は一覧に残り、Includeした `LeverState` がnull | DTO変換でNullReferenceException、共通スナップショットは返らない |
+| 着点の `destination_button_state` | 定義は一覧に残り、Includeした `DestinationButtonState` がnull | DTO変換でNullReferenceException、共通スナップショットは返らない |
+| 単灯／分割の `illuminated_button_state` | 親定義は存在し、検査付き一覧取得が失敗 | InvalidOperationException、共通スナップショットは返らない |
+
+CIで4ケースとも成功。状態が欠けた旧設備を問い合わせが自動除外するという結果ではなかった。
+新ボタンは失敗の検出位置と例外型が異なるが、その回の連動データ全体を返さない影響範囲は一致するため、配信処理の変更は不要と判断した。
+新ボタンの灯欠落、子なし・両子については別の既存ITが取得と集約の失敗を確認する。これらに旧設備で同一の構造を作ったわけではない。
+例外型・外向き契約は維持し、旧設備を変更したり、新ボタンだけを無条件に除外・空配列化したりしない。
+
+起動時の取り込みと配信時の扱いは分ける。以下はmainのコードで確認した内容であり、今回異常データで初期化を再実行した結果ではない。
+
+- [てこ初期化](https://github.com/daidoji-traincrew-office/Traincrew_MultiATS_Server/blob/096e72fe4e6be5e817c6b3fc367a9bd0b3a6ac7c/Traincrew_MultiATS_Server/Initialization/DbRendoTableInitializer.cs#L154)は対象外の形式、始点なし、既存名をスキップする。新規は定義と状態を同時作成する。
+- [着点初期化](https://github.com/daidoji-traincrew-office/Traincrew_MultiATS_Server/blob/096e72fe4e6be5e817c6b3fc367a9bd0b3a6ac7c/Traincrew_MultiATS_Server/Initialization/DbRendoTableInitializer.cs#L313)は空の着点・L/R・既存名をスキップし、新規は定義と状態を同時作成する。既存名の状態欠落をここで必ず補修・拒否する処理はない。
+- 状態から定義への外部キーはあるが、定義から状態行の存在を保証するDB制約ではない。既存行が状態を失うケースと、取り込み対象外で初めから定義がないケースは別。
+- 新ボタンをCSV等から運用登録する初期化経路はまだなく、このPRでも追加しない。
+
+[InterlockingHubScheduler](https://github.com/daidoji-traincrew-office/Traincrew_MultiATS_Server/blob/096e72fe4e6be5e817c6b3fc367a9bd0b3a6ac7c/Traincrew_MultiATS_Server/Scheduler/InterlockingHubScheduler.cs#L11)は共通スナップショットを取得してから `Clients.All.ReceiveData` を呼ぶ。
+取得が例外ならその回の送信には到達しない。[共通Scheduler](https://github.com/daidoji-traincrew-office/Traincrew_MultiATS_Server/blob/096e72fe4e6be5e817c6b3fc367a9bd0b3a6ac7c/Traincrew_MultiATS_Server/Scheduler/Scheduler.cs#L18)は例外をログに残して次周期へ進むため、プロセス全体の停止とは異なる。
+この周期・ログ・ネットワーク送信への影響はコードに基づく説明。比較ITは同じ集約メソッドを実行するが、異常を他スコープへ公開しないため、実時間の周期配信、実SignalR接続の受信停止、実認証は今回観測していない。
+本番のデータ、事故例、運用DB、非公開連動側の挙動も未確認。

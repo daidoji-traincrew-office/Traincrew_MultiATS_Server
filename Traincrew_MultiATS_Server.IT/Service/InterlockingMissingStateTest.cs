@@ -95,11 +95,16 @@ public class InterlockingMissingStateTest(WebApplicationFixture factory, ITestOu
             {
                 Assert.IsType<InvalidOperationException>(error);
             }
-            output.WriteLine($"{equipment}: definition remains; missing state prevents complete DataToInterlocking; {error!.GetType().Name}");
+            output.WriteLine($"{equipment}: definition remains; missing state prevents complete DataToInterlocking; {error.GetType().Name}");
         }
         finally
         {
             await transaction.RollbackAsync(cancellationToken);
         }
+        // 状態を戻した後の次の取得は成功する。実時間のスケジューラー周期はこの試験では待たない。
+        await using var recoveredScope = factory.Services.CreateAsyncScope();
+        var recovered = await recoveredScope.ServiceProvider.GetRequiredService<IInterlockingService>().SendData_Interlocking();
+        Assert.Contains(recovered.IlluminatedButtons, item => item.Name == _data.SingleName);
+        Assert.Contains(recovered.IlluminatedButtons, item => item.Name == _data.SplitName);
     }
 }
