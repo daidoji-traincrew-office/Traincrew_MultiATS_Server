@@ -2,6 +2,7 @@ using System.Text.Json;
 using Moq;
 using Traincrew_MultiATS_Server.Common.Models;
 using Traincrew_MultiATS_Server.Models;
+using Traincrew_MultiATS_Server.Repositories.Datetime;
 using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 using Traincrew_MultiATS_Server.Services;
 
@@ -18,9 +19,9 @@ public class IlluminatedButtonTest
     {
         var state = new SplitIlluminatedButtonState { Name = "split", UpperIsLit = upper, LowerIsLit = lower };
         var repository = RepositoryFor(state);
-        var service = new IlluminatedButtonService(repository.Object);
-        repository.Setup(mock => mock.SetPressed(state.Name, It.IsAny<bool>()))
-            .Callback<string, bool>((_, pressed) => state.IsPressed = pressed).ReturnsAsync(true);
+        var service = new IlluminatedButtonService(repository.Object, Mock.Of<IDateTimeRepository>());
+        repository.Setup(mock => mock.SetPressed(state.Name, It.IsAny<bool>(), It.IsAny<DateTime>()))
+            .Callback<string, bool, DateTime>((_, pressed, _) => state.IsPressed = pressed).ReturnsAsync(true);
         foreach (var pressed in new[] { true, false })
         {
             var result = await service.SetPressed(new() { Name = state.Name, IsPressed = pressed });
@@ -41,9 +42,9 @@ public class IlluminatedButtonTest
     {
         var state = new SingleIlluminatedButtonState { Name = "single", IsLit = lit };
         var repository = RepositoryFor(state);
-        var service = new IlluminatedButtonService(repository.Object);
-        repository.Setup(mock => mock.SetPressed(state.Name, It.IsAny<bool>()))
-            .Callback<string, bool>((_, pressed) => state.IsPressed = pressed).ReturnsAsync(true);
+        var service = new IlluminatedButtonService(repository.Object, Mock.Of<IDateTimeRepository>());
+        repository.Setup(mock => mock.SetPressed(state.Name, It.IsAny<bool>(), It.IsAny<DateTime>()))
+            .Callback<string, bool, DateTime>((_, pressed, _) => state.IsPressed = pressed).ReturnsAsync(true);
         foreach (var pressed in new[] { true, false })
         {
             var result = await service.SetPressed(new() { Name = state.Name, IsPressed = pressed });
@@ -79,13 +80,13 @@ public class IlluminatedButtonTest
                 repository.Setup(mock => mock.SetLowerLamp(split, true)).Callback(() => split.LowerIsLit = true).ReturnsAsync(true);
             }
         }
-        var result = await new IlluminatedButtonService(repository.Object).SetLamp(state.Name, lamp, true);
+        var result = await new IlluminatedButtonService(repository.Object, Mock.Of<IDateTimeRepository>()).SetLamp(state.Name, lamp, true);
         Assert.True(result.IsPressed);
         Assert.Equal(lamp == IlluminatedButtonLamp.Single ? true : null, result.IsLit);
         Assert.Equal(lamp == IlluminatedButtonLamp.Single ? null : lamp == IlluminatedButtonLamp.Upper, result.UpperIsLit);
         Assert.Equal(lamp == IlluminatedButtonLamp.Single ? null : lamp == IlluminatedButtonLamp.Lower, result.LowerIsLit);
         repository.VerifyAll();
-        repository.Verify(mock => mock.SetPressed(It.IsAny<string>(), It.IsAny<bool>()), Times.Never);
+        repository.Verify(mock => mock.SetPressed(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<DateTime>()), Times.Never);
     }
 
     [Theory]
@@ -98,7 +99,7 @@ public class IlluminatedButtonTest
             ? new SingleIlluminatedButtonState { Name = "button" }
             : new SplitIlluminatedButtonState { Name = "button" };
         var repository = RepositoryFor(state);
-        var error = await Assert.ThrowsAsync<ArgumentException>(() => new IlluminatedButtonService(repository.Object).SetLamp(state.Name, lamp, true));
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => new IlluminatedButtonService(repository.Object, Mock.Of<IDateTimeRepository>()).SetLamp(state.Name, lamp, true));
         Assert.Equal("lamp", error.ParamName);
         repository.Verify(mock => mock.GetByName(state.Name), Times.Once);
         repository.VerifyNoOtherCalls();
@@ -108,7 +109,7 @@ public class IlluminatedButtonTest
     public async Task UndefinedLampIsRejectedBeforeAnyRepositoryCall()
     {
         var repository = new Mock<IIlluminatedButtonRepository>(MockBehavior.Strict);
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => new IlluminatedButtonService(repository.Object).SetLamp("test", (IlluminatedButtonLamp)99, true));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => new IlluminatedButtonService(repository.Object, Mock.Of<IDateTimeRepository>()).SetLamp("test", (IlluminatedButtonLamp)99, true));
         repository.VerifyNoOtherCalls();
     }
 
@@ -117,8 +118,38 @@ public class IlluminatedButtonTest
     {
         var repository = new Mock<IIlluminatedButtonRepository>(MockBehavior.Strict);
         repository.Setup(mock => mock.GetByName("missing")).ReturnsAsync((IlluminatedButton?)null);
-        var error = await Assert.ThrowsAsync<ArgumentException>(() => new IlluminatedButtonService(repository.Object).SetLamp("missing", IlluminatedButtonLamp.Single, true));
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => new IlluminatedButtonService(repository.Object, Mock.Of<IDateTimeRepository>()).SetLamp("missing", IlluminatedButtonLamp.Single, true));
         Assert.Equal("name", error.ParamName);
+        repository.VerifyAll();
+    }
+
+    [Fact]
+    public async Task PressAndResetUseServerClockWithoutReadingOrUpdatingLamps()
+    {
+        var now = new DateTime(2026, 12, 1, 12, 0, 0);
+        var clock = new Mock<IDateTimeRepository>(MockBehavior.Strict);
+        var resetAt = now.AddSeconds(2);
+        clock.SetupSequence(mock => mock.GetNow()).Returns(now).Returns(resetAt);
+        var state = new SingleIlluminatedButtonState { Name = "single", IsLit = true };
+        var repository = RepositoryFor(state);
+        repository.Setup(mock => mock.SetPressed(state.Name, true, now)).ReturnsAsync(true);
+        repository.Setup(mock => mock.ResetPressedButtonsAsync(resetAt)).Returns(Task.CompletedTask);
+        var service = new IlluminatedButtonService(repository.Object, clock.Object);
+        await service.SetPressed(new() { Name = state.Name, IsPressed = true });
+        await service.ResetPressedButtonsAsync();
+        repository.Verify(mock => mock.ResetPressedButtonsAsync(resetAt), Times.Once);
+        repository.VerifyAll();
+        repository.Verify(mock => mock.SetSingleLamp(It.IsAny<SingleIlluminatedButtonState>(), It.IsAny<bool>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task MissingPressNameIdentifiesTheNameProperty()
+    {
+        var repository = new Mock<IIlluminatedButtonRepository>(MockBehavior.Strict);
+        repository.Setup(mock => mock.SetPressed("missing", true, It.IsAny<DateTime>())).ReturnsAsync(false);
+        var service = new IlluminatedButtonService(repository.Object, Mock.Of<IDateTimeRepository>());
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => service.SetPressed(new() { Name = "missing", IsPressed = true }));
+        Assert.Equal(nameof(IlluminatedButtonOperation.Name), error.ParamName);
         repository.VerifyAll();
     }
 

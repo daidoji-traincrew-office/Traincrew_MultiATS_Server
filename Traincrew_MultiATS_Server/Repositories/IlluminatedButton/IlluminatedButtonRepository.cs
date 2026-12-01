@@ -14,9 +14,19 @@ public class IlluminatedButtonRepository(ApplicationDbContext context) : IIllumi
         context.IlluminatedButtons.AsNoTracking().Include(button => button.State)
             .SingleOrDefaultAsync(button => button.Name == name);
 
-    public async Task<bool> SetPressed(string name, bool pressed) =>
+    public async Task<bool> SetPressed(string name, bool pressed, DateTime operatedAt) =>
         await context.IlluminatedButtonStates.Where(state => state.Name == name)
-            .ExecuteUpdateAsync(update => update.SetProperty(state => state.IsPressed, pressed)) == 1;
+            .ExecuteUpdateAsync(update => update.SetProperty(state => state.IsPressed, pressed)
+                .SetProperty(state => state.OperatedAt, operatedAt)) == 1;
+
+    public async Task ResetPressedButtonsAsync(DateTime now)
+    {
+        var cutoff = now.AddSeconds(-Constants.Constants.DestinationButtonAutoDropDelay);
+        await context.IlluminatedButtonStates
+            .Where(state => state.IsPressed && state.OperatedAt < cutoff)
+            .ExecuteUpdateAsync(update => update.SetProperty(state => state.IsPressed, false)
+                .SetProperty(state => state.OperatedAt, now));
+    }
 
     public async Task<bool> SetSingleLamp(SingleIlluminatedButtonState state, bool lit) =>
         await context.IlluminatedButtonStates.OfType<SingleIlluminatedButtonState>()

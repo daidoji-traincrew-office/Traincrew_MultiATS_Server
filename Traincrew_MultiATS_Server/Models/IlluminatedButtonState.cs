@@ -12,6 +12,9 @@ public abstract class IlluminatedButtonState(IlluminatedButtonKind kind)
     public required string Name { get; init; }
     public IlluminatedButtonKind Kind { get; private set; } = kind;
     public bool IsPressed { get; set; }
+
+    [Column(TypeName = "timestamp without time zone")]
+    public DateTime OperatedAt { get; set; }
 }
 
 /// <summary>単灯状態。上灯・下灯のプロパティは持たない。</summary>

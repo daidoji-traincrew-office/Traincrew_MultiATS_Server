@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Traincrew_MultiATS_Server.Data;
+using Traincrew_MultiATS_Server.Repositories.Datetime;
 using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 using Traincrew_MultiATS_Server.Services;
 
@@ -53,7 +54,7 @@ public sealed class IlluminatedButtonDatabase : IAsyncLifetime
     public ApplicationDbContext CreateContext() => new(new DbContextOptionsBuilder<ApplicationDbContext>()
         .UseNpgsql(_dataSource ?? throw new InvalidOperationException("Database has not been initialized")).Options);
 
-    public IlluminatedButtonService CreateService(ApplicationDbContext context) => new(new IlluminatedButtonRepository(context));
+    public IlluminatedButtonService CreateService(ApplicationDbContext context) => new(new IlluminatedButtonRepository(context), new DateTimeRepository());
 
     public async Task Execute(string sql)
     {

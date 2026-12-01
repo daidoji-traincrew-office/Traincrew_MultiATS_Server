@@ -91,6 +91,30 @@ public class IlluminatedButtonRepositoryTest(IlluminatedButtonDatabase database)
     }
 
     [Fact]
+    public async Task ResetUsesStrictOneSecondBoundaryAndLatestPressTime()
+    {
+        await database.ResetButtons();
+        await using var first = database.CreateContext();
+        await using var second = database.CreateContext();
+        var operation = new IlluminatedButtonRepository(first);
+        var reset = new IlluminatedButtonRepository(second);
+        var now = new DateTime(2026, 12, 1, 12, 0, 0);
+        await operation.SetPressed("split", true, now);
+        await reset.ResetPressedButtonsAsync(now.AddSeconds(1));
+        Assert.True((await operation.GetByName("split"))!.State.IsPressed);
+        await operation.SetPressed("split", true, now.AddMilliseconds(800));
+        await reset.ResetPressedButtonsAsync(now.AddMilliseconds(1001));
+        Assert.True((await operation.GetByName("split"))!.State.IsPressed);
+        await reset.ResetPressedButtonsAsync(now.AddMilliseconds(1801));
+        var result = (await operation.GetByName("split"))!.State;
+        Assert.False(result.IsPressed);
+        Assert.Equal(now.AddMilliseconds(1801), result.OperatedAt);
+        await operation.SetPressed("single", false, now);
+        await reset.ResetPressedButtonsAsync(now.AddSeconds(3));
+        Assert.Equal(now, (await operation.GetByName("single"))!.State.OperatedAt);
+    }
+
+    [Fact]
     public async Task EfCanPersistAndReadBothStateTypes()
     {
         await database.ResetButtons();

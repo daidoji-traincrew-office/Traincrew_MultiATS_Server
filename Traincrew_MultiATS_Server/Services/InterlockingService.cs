@@ -173,6 +173,7 @@ public class InterlockingService(
     {
         await using var mutex = await mutexRepository.AcquireAsync(nameof(InterlockingService));
         await destinationButtonService.ResetRaisedButtonsAsync();
+        await illuminatedButtonService.ResetPressedButtonsAsync();
     }
 
     public static InterlockingRetsubanData ToRetsubanData(TtcWindow ttcWindow)

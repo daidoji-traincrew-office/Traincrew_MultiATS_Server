@@ -12,7 +12,7 @@ public class IlluminatedButtonMigrationTest
         await database.CreateDatabase();
         var directory = Path.Combine(AppContext.BaseDirectory, "Database", "migrations");
         var files = Directory.GetFiles(directory, "*.sql").OrderBy(Path.GetFileName).ToList();
-        foreach (var file in files.Where(file => !file.EndsWith("20261201070000_split_illuminated_button_state.sql", StringComparison.Ordinal)))
+        foreach (var file in files.Where(file => string.CompareOrdinal(Path.GetFileName(file), "20261201070000") < 0))
         {
             await database.Execute(await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken));
         }
@@ -22,6 +22,7 @@ public class IlluminatedButtonMigrationTest
                 VALUES ('single','test',0,true,true,NULL,NULL), ('split','test',1,true,NULL,true,false);
             """);
         await database.Execute(await File.ReadAllTextAsync(Path.Combine(directory, "20261201070000_split_illuminated_button_state.sql"), TestContext.Current.CancellationToken));
+        await database.Execute(await File.ReadAllTextAsync(Path.Combine(directory, "20261201080000_add_illuminated_button_operated_at.sql"), TestContext.Current.CancellationToken));
         database.ConfigureDataSource();
         await using var context = database.CreateContext();
         var service = database.CreateService(context);
@@ -33,6 +34,11 @@ public class IlluminatedButtonMigrationTest
         Assert.True(split.UpperIsLit);
         Assert.False(split.LowerIsLit);
         Assert.Equal(IlluminatedButtonKind.Split, split.Kind);
+        // 移行前から残る押下は、時刻が不明でも次の復帰周期で戻る。
+        await service.ResetPressedButtonsAsync();
+        Assert.False((await service.GetState("single")).IsPressed);
+        Assert.False((await service.GetState("split")).IsPressed);
+        Assert.True((await service.GetState("split")).UpperIsLit);
         await service.SetPressed(new() { Name = "single", IsPressed = false });
         Assert.True((await service.GetState("single")).IsLit);
 
