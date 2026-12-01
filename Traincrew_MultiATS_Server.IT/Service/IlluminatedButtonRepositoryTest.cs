@@ -57,7 +57,7 @@ public class IlluminatedButtonRepositoryTest(IlluminatedButtonDatabase database)
         Assert.Equal(2L, await database.Scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='illuminated_button'"));
         var button = await new IlluminatedButtonRepository(context).GetByName("single");
         Assert.IsType<SingleIlluminatedButton>(button);
-        Assert.Equal("test", button!.StationId);
+        Assert.Equal("test", button.StationId);
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public class IlluminatedButtonRepositoryTest(IlluminatedButtonDatabase database)
         await using var context = database.CreateContext();
         var service = database.CreateService(context);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetState("single"));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetAllButtonData());
+        await Assert.ThrowsAsync<InvalidOperationException>(service.GetAllButtonData);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetPressed(new() { Name = "single", IsPressed = true }));
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetLamp("single", IlluminatedButtonLamp.Single, true));
         Assert.Equal(0L, await database.Scalar("SELECT count(*) FROM illuminated_button_state WHERE is_pressed"));
