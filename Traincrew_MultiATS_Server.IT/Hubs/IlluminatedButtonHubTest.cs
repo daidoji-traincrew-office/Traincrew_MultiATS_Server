@@ -1,182 +1,74 @@
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.AspNetCore.SignalR.Client;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
-using Moq;
-using OpenIddict.Validation.AspNetCore;
-using System.Security.Claims;
-using System.Text.Encodings.Web;
-using Traincrew_MultiATS_Server.Common.Contract;
 using Traincrew_MultiATS_Server.Common.Models;
-using Traincrew_MultiATS_Server.Hubs;
 using Traincrew_MultiATS_Server.IT.Fixture;
-using Traincrew_MultiATS_Server.Repositories.Datetime;
-using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
-using Traincrew_MultiATS_Server.Repositories.Mutex;
-using Traincrew_MultiATS_Server.Scheduler;
-using Traincrew_MultiATS_Server.Repositories.Station;
-using Traincrew_MultiATS_Server.Services;
 
 namespace Traincrew_MultiATS_Server.IT.Hubs;
 
-[Collection("IlluminatedButtons")]
-public class IlluminatedButtonHubTest(IlluminatedButtonDatabase database)
+[Collection("WebApplication")]
+public class IlluminatedButtonHubTest(WebApplicationFixture factory) : IAsyncLifetime
 {
-    [Fact]
-    public async Task RealHubAndFacadeAcceptPressReleaseWithoutChangingLamps()
-    {
-        await database.ResetButtons();
-        await using var context = database.CreateContext();
-        var service = database.CreateService(context);
-        await service.SetLamp("split", IlluminatedButtonLamp.Upper, true);
-        using var server = CreateServer(new DateTimeRepository());
-        var handler = server.CreateHandler();
-        await using var connection = new HubConnectionBuilder().WithUrl("http://localhost/hub/interlocking", options =>
-        {
-            options.Transports = HttpTransportType.LongPolling;
-            options.HttpMessageHandlerFactory = _ => handler;
-        }).Build();
-        await connection.StartAsync(TestContext.Current.CancellationToken);
-        foreach (var pressed in new[] { true, false })
-        {
-            var response = await connection.InvokeAsync<IlluminatedButtonData>(
-                nameof(IInterlockingHubContract.SetIlluminatedButtonState),
-                new IlluminatedButtonOperation { Name = "split", IsPressed = pressed }, TestContext.Current.CancellationToken);
-            Assert.Equal(pressed, response.IsPressed);
-            Assert.True(response.UpperIsLit);
-            Assert.False(response.LowerIsLit);
-        }
-        await Assert.ThrowsAsync<HubException>(() => connection.InvokeAsync<IlluminatedButtonData>(
-            nameof(IInterlockingHubContract.SetIlluminatedButtonState),
-            new IlluminatedButtonOperation { Name = "unknown", IsPressed = true }, TestContext.Current.CancellationToken));
-    }
+    private readonly IlluminatedButtonTestData _data = new(factory, "IT_IlluminatedButton_Hub");
+
+    public ValueTask InitializeAsync() => _data.InitializeAsync();
+    public ValueTask DisposeAsync() => _data.DisposeAsync();
 
     [Theory]
-    [InlineData("single", false, false)]
-    [InlineData("single", true, false)]
-    [InlineData("split", false, false)]
-    [InlineData("split", false, true)]
-    [InlineData("split", true, false)]
-    [InlineData("split", true, true)]
-    public async Task SchedulerRecoversDisconnectedPressAndSupportsReleaseAndRepress(string name, bool firstLamp, bool lower)
+    [InlineData(IlluminatedButtonKind.Single, false, false)]
+    [InlineData(IlluminatedButtonKind.Single, true, false)]
+    [InlineData(IlluminatedButtonKind.Split, false, false)]
+    [InlineData(IlluminatedButtonKind.Split, false, true)]
+    [InlineData(IlluminatedButtonKind.Split, true, false)]
+    [InlineData(IlluminatedButtonKind.Split, true, true)]
+    public async Task HubPressReleaseAndReconnectPreserveLampsAndStateData(IlluminatedButtonKind kind, bool firstLamp, bool lower)
     {
-        await database.ResetButtons();
-        await using var context = database.CreateContext();
-        var service = database.CreateService(context);
-        await service.SetLamp(name, name == "single" ? IlluminatedButtonLamp.Single : IlluminatedButtonLamp.Upper, firstLamp);
-        if (name == "split")
-        {
-            await service.SetLamp(name, IlluminatedButtonLamp.Lower, lower);
-        }
-        var clock = new ButtonTestClock();
-        using var server = CreateServer(clock);
-        var handler = server.CreateHandler();
-        await using var connection = new HubConnectionBuilder().WithUrl("http://localhost/hub/interlocking", options =>
-        {
-            options.Transports = HttpTransportType.LongPolling;
-            options.HttpMessageHandlerFactory = _ => handler;
-        }).Build();
-        var scheduler = new DestinationButtonScheduler(server.Services.GetRequiredService<IServiceScopeFactory>());
-        try
+        await _data.CreateButtons(firstLamp, firstLamp, lower);
+        var name = kind == IlluminatedButtonKind.Single ? _data.SingleName : _data.SplitName;
+        var (connection, hub) = factory.CreateInterlockingHub();
+        await using (connection)
         {
             await connection.StartAsync(TestContext.Current.CancellationToken);
-            Assert.True((await Press(connection, true)).IsPressed);
-            // 解放メッセージを送らず切断する。クライアントの生存に依存しない復帰を実周期で検証する。
-            await connection.StopAsync(TestContext.Current.CancellationToken);
-            clock.Advance(TimeSpan.FromSeconds(2));
-            await WaitForReset();
-
-            await connection.StartAsync(TestContext.Current.CancellationToken);
-            Assert.True((await Press(connection, true)).IsPressed);
-            Assert.False((await Press(connection, false)).IsPressed);
-            Assert.True((await Press(connection, true)).IsPressed);
-            clock.Advance(TimeSpan.FromMilliseconds(800));
-            Assert.True((await Press(connection, true)).IsPressed);
-            clock.Advance(TimeSpan.FromMilliseconds(300));
-            await Task.Delay(650, TestContext.Current.CancellationToken);
-            Assert.True((await service.GetState(name)).IsPressed);
-            clock.Advance(TimeSpan.FromSeconds(1));
-            await WaitForReset();
-        }
-        finally
-        {
-            await scheduler.Stop();
-        }
-        return;
-
-        async Task<IlluminatedButtonData> Press(HubConnection client, bool pressed)
-        {
-            var result = await client.InvokeAsync<IlluminatedButtonData>(
-                nameof(IInterlockingHubContract.SetIlluminatedButtonState),
-                new IlluminatedButtonOperation { Name = name, IsPressed = pressed }, TestContext.Current.CancellationToken);
-            AssertLamps(result);
-            return result;
-        }
-
-        async Task WaitForReset()
-        {
-            var deadline = DateTime.UtcNow.AddSeconds(10);
-            while ((await service.GetState(name)).IsPressed && DateTime.UtcNow < deadline)
+            foreach (var pressed in new[] { true, false, true })
             {
-                await Task.Delay(25, TestContext.Current.CancellationToken);
+                var response = await hub.SetIlluminatedButtonState(new() { Name = name, IsPressed = pressed });
+                Assert.Equal(pressed, response.IsPressed);
+                AssertLamps(response, name, kind, firstLamp, lower);
             }
-            var result = await service.GetState(name);
-            Assert.False(result.IsPressed);
-            AssertLamps(result);
-        }
+            // 解放を送らず切断する。復帰時刻は待たず、再接続後の明示解放を確認する。
+            await connection.StopAsync(TestContext.Current.CancellationToken);
+            await connection.StartAsync(TestContext.Current.CancellationToken);
+            var released = await hub.SetIlluminatedButtonState(new() { Name = name, IsPressed = false });
+            Assert.False(released.IsPressed);
+            AssertLamps(released, name, kind, firstLamp, lower);
 
-        void AssertLamps(IlluminatedButtonData result)
-        {
-            Assert.Equal(name == "single" ? firstLamp : null, result.IsLit);
-            Assert.Equal(name == "split" ? firstLamp : null, result.UpperIsLit);
-            Assert.Equal(name == "split" ? lower : null, result.LowerIsLit);
+            var snapshot = await hub.SendData_Interlocking([]);
+            var single = Assert.Single(snapshot.IlluminatedButtons, button => button.Name == _data.SingleName);
+            var split = Assert.Single(snapshot.IlluminatedButtons, button => button.Name == _data.SplitName);
+            Assert.False(single.IsPressed);
+            Assert.False(split.IsPressed);
+            AssertLamps(single, _data.SingleName, IlluminatedButtonKind.Single, firstLamp, lower);
+            AssertLamps(split, _data.SplitName, IlluminatedButtonKind.Split, firstLamp, lower);
+            Assert.DoesNotContain(snapshot.PhysicalButtons, button => button.Name == name);
         }
     }
 
-    private TestServer CreateServer(IDateTimeRepository clock)
+    [Fact]
+    public async Task HubRejectsUnregisteredTestName()
     {
-        return new(new WebHostBuilder().ConfigureServices(services =>
+        var (connection, hub) = factory.CreateInterlockingHub();
+        await using (connection)
         {
-            services.AddRouting();
-            services.AddSignalR();
-            services.AddSingleton(Mock.Of<IStationRepository>());
-            services.AddSingleton(Mock.Of<ILeverService>());
-            services.AddSingleton(Mock.Of<IDestinationButtonService>());
-            services.AddSingleton(Mock.Of<IDirectionSelfControlLeverService>());
-            services.AddSingleton(Mock.Of<IRouteCentralControlLeverService>());
-            services.AddSingleton(Mock.Of<ITrackCircuitService>());
-            services.AddSingleton(Mock.Of<ITtcStationControlService>());
-            services.AddSingleton(Mock.Of<ISwitchingMachineService>());
-            services.AddSingleton(Mock.Of<IDirectionRouteService>());
-            services.AddSingleton(Mock.Of<IServerService>());
-            services.AddScoped(_ => database.CreateContext());
-            services.AddScoped<IIlluminatedButtonRepository, IlluminatedButtonRepository>();
-            services.AddScoped<IIlluminatedButtonService, IlluminatedButtonService>();
-            services.AddSingleton(clock);
-            services.AddSingleton<IMutexRepository, MutexRepository>();
-            services.AddScoped<IInterlockingService, InterlockingService>();
-            services.AddAuthentication(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme)
-                .AddScheme<AuthenticationSchemeOptions, TestAuthentication>(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme, _ => { });
-            services.AddAuthorization(options => options.AddPolicy("InterlockingPolicy", policy => policy.RequireAuthenticatedUser()));
-        }).Configure(app =>
-        {
-            app.UseRouting();
-            app.UseAuthentication();
-            app.UseAuthorization();
-            app.UseEndpoints(endpoints => endpoints.MapHub<InterlockingHub>("/hub/interlocking"));
-        }));
+            await connection.StartAsync(TestContext.Current.CancellationToken);
+            await Assert.ThrowsAsync<HubException>(() => hub.SetIlluminatedButtonState(
+                new() { Name = _data.SingleName, IsPressed = true }));
+        }
     }
 
-    private sealed class TestAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options,
-        ILoggerFactory logger, UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    private static void AssertLamps(IlluminatedButtonData data, string name, IlluminatedButtonKind kind, bool firstLamp, bool lower)
     {
-        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(
-            AuthenticateResult.Success(new(new(new ClaimsIdentity([new(ClaimTypes.Name, "test")], Scheme.Name)), Scheme.Name)));
+        Assert.Equal(name, data.Name);
+        Assert.Equal(kind, data.Kind);
+        Assert.Equal(kind == IlluminatedButtonKind.Single ? firstLamp : null, data.IsLit);
+        Assert.Equal(kind == IlluminatedButtonKind.Split ? firstLamp : null, data.UpperIsLit);
+        Assert.Equal(kind == IlluminatedButtonKind.Split ? lower : null, data.LowerIsLit);
     }
 }

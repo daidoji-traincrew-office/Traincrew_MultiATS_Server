@@ -55,19 +55,30 @@ mainには対象テーブルがまだ存在しないため、このPR内の中�
 ## 検証
 
 サービスUTはリポジトリと時計のモックを使用し、EF Core・SQLite・TestServerに依存しない。
-実リポジトリとHubの検証はITに分け、ローカルPostgreSQL上で専用の一時DBを作成・削除する。
-CIの既存Integration Testsにも含まれる。既定の接続は `127.0.0.1:5432` の `postgres` ユーザー・パスワードで、
-別ポート等を使う場合は `ILLUMINATED_BUTTON_TEST_CONNECTION` にローカル管理用接続文字列を指定する。
+ITは既存の `WebApplicationFixture` と `WebApplication` コレクションを使用する。
+アプリ本体のDIから取得した `IIlluminatedButtonRepository` の `Create` / `DeleteByName` で準備・後片付けを行い、
+各テストの前後で `IT_IlluminatedButton_Hub_*` / `IT_IlluminatedButton_Repository_*` の専用名だけを削除する。
+`Create` は定義と従属状態、`DeleteByName` は指定名の定義と従属状態を、それぞれSaveChangesのトランザクションで扱う。
+自前のDB作成、テスト内の生SQL、schema/migrationのテスト出力へのコピーは行わない。
+既存ITと同じく、検証用PostgreSQLのschemaはCIのDatabase/compose.ymlで準備する。
 
 ```sh
 dotnet test Traincrew_MultiATS_Server.UT
 dotnet test Traincrew_MultiATS_Server.IT --filter FullyQualifiedName~IlluminatedButton
 ```
 
-単灯2状態・分割4組合せの押下独立性、灯操作の型検証、列単位更新、主キー・外部キー・NOT NULL、
-親子・灯状態の対応、子定義の重複／欠落・状態欠落時の拒否、
-EF登録時の両状態型と初期時刻の保存／取得、新規DBへの全migration適用とschema.sqlの列・型・null許容・デフォルトの一致、実Hubの押下／解放を検証する。
-旧着点ボタンの契約は既存UTで維持を確認する。実信号盤との認証接続・実設備・SVG表示は引き続き対象外。
+Hub試験は `WebApplicationFixture.CreateInterlockingHub()` の型付きプロキシで押下・解放・再押下を送り、
+応答の名前・種別・押下・灯室を検証する。単灯2状態・分割4組合せで、解放なし切断と再接続後の明示解放、
+`SendData_Interlocking` の返す設備状態と既存 `PhysicalButtons` との分離も確認する。
+DBは実PostgreSQL、Hub・サービス・リポジトリ・DI登録は実アプリの構成を通る。
+認可は既存ITホストのDevelopment設定で無効のため、本番の認証・認可を検証したことにはならない。
+Hub試験では復帰スケジューラーの実時間経過を待たない。
+
+1秒ちょうどでは復帰せず、1秒超過で復帰する境界と再押下の期限更新は、DIで取得したリポジトリへ
+時刻を直接渡す決定的な試験に分離する。共有ホストの実時計の復帰と競合しない未来時刻を使う。
+別scopeからの列単位更新、登録時の型・灯・初期時刻、指定名だけの削除と繰り返し後片付けも確認する。
+生SQLによる制約違反・不整合投入・スキーマ比較試験は削除した。マイグレーションのAtlas検証と新規DB適用は
+前回の検証結果であり、今回スキーマは変更していない。旧着点ボタンの契約は既存UTで維持を確認する。
 
 ## 押下の自動復帰
 
@@ -87,10 +98,7 @@ EF登録時の両状態型と初期時刻の保存／取得、新規DBへの全m
 
 `operated_at` は既存設備と同じデフォルトなしの `TIMESTAMP NOT NULL`。
 登録時は `DbRendoTableInitializer` の着点ボタンと同じく、状態の `OperatedAt = dateTimeRepository.GetNow().AddDays(-1)` を明示する。
-実設備の登録経路はまだ追加しない。今回のEF登録試験とテスト設備の作成経路でこの初期値を設定・検証する。
+実マスター登録の自動実行は追加しない。DIリポジトリを使うテスト設備の作成経路でこの初期値を設定・検証する。
 採用時はmigration適用とアプリ切替を調整し、復帰schedulerが起動する構成で利用する。
 
-追加ITでは実SignalR Hub・実InterlockingService・実DestinationButtonScheduler・PostgreSQLを接続し、
-単灯2状態／分割4組合せで解放を送らない切断、再接続後の押下・明示解放・再押下・期限更新を検証する。
-期限の時刻は制御可能なテスト時計、周期は実際の500msループを使う。別DBテストでは1秒ちょうどで
-復帰しないことと、1秒超過時の復帰、再押下が古い期限で解除されないことを検証する。
+Hub試験での実時間待ちは行わず、復帰時素の判定は上記のリポジトリ試験で確認する。

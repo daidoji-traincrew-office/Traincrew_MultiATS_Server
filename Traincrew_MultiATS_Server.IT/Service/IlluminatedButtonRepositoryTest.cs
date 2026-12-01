@@ -1,182 +1,97 @@
-using Microsoft.EntityFrameworkCore;
-using Moq;
-using Npgsql;
-using Traincrew_MultiATS_Server.Common.Models;
+using Microsoft.Extensions.DependencyInjection;
 using Traincrew_MultiATS_Server.IT.Fixture;
 using Traincrew_MultiATS_Server.Models;
-using Traincrew_MultiATS_Server.Repositories.Datetime;
 using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 
 namespace Traincrew_MultiATS_Server.IT.Service;
 
-[Collection("IlluminatedButtons")]
-public class IlluminatedButtonRepositoryTest(IlluminatedButtonDatabase database)
+[Collection("WebApplication")]
+public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory) : IAsyncLifetime
 {
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task RealPostgresPreservesEverySplitCombinationThroughPressAndRelease(bool upper, bool lower)
-    {
-        await database.ResetButtons();
-        await using var context = database.CreateContext();
-        var service = database.CreateService(context);
-        await service.SetLamp("split", IlluminatedButtonLamp.Upper, upper);
-        await service.SetLamp("split", IlluminatedButtonLamp.Lower, lower);
-        foreach (var pressed in new[] { true, false })
-        {
-            var result = await service.SetPressed(new() { Name = "split", IsPressed = pressed });
-            Assert.Equal(pressed, result.IsPressed);
-            Assert.Equal(upper, result.UpperIsLit);
-            Assert.Equal(lower, result.LowerIsLit);
-            Assert.Null(result.IsLit);
-        }
-        var button = await new IlluminatedButtonRepository(context).GetByName("split");
-        Assert.IsType<SplitIlluminatedButton>(button);
-        Assert.Equal(1L, await database.Scalar("SELECT count(*) FROM split_illuminated_button WHERE name='split'"));
-    }
+    private readonly IlluminatedButtonTestData _data = new(factory, "IT_IlluminatedButton_Repository");
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SingleLampIsIndependentAndDefinitionIsUnchanged(bool lit)
-    {
-        await database.ResetButtons();
-        await using var context = database.CreateContext();
-        var service = database.CreateService(context);
-        await service.SetLamp("single", IlluminatedButtonLamp.Single, lit);
-        foreach (var pressed in new[] { true, false })
-        {
-            var result = await service.SetPressed(new() { Name = "single", IsPressed = pressed });
-            Assert.Equal(pressed, result.IsPressed);
-            Assert.Equal(lit, result.IsLit);
-            Assert.Null(result.UpperIsLit);
-            Assert.Null(result.LowerIsLit);
-        }
-        Assert.Equal(2L, await database.Scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='illuminated_button'"));
-        var button = await new IlluminatedButtonRepository(context).GetByName("single");
-        Assert.IsType<SingleIlluminatedButton>(button);
-        Assert.Equal("test", button.StationId);
-    }
+    public ValueTask InitializeAsync() => _data.InitializeAsync();
+    public ValueTask DisposeAsync() => _data.DisposeAsync();
 
     [Fact]
-    public async Task SeparateContextsOnlyUpdateTheirOwnStateColumns()
+    public async Task RegistrationPreservesTypesLampsAndPreviousDayOperationTime()
     {
-        await database.ResetButtons();
-        await using var first = database.CreateContext();
-        await using var second = database.CreateContext();
-        await second.IlluminatedButtonStates.AsTracking().SingleAsync(state => state.Name == "split", TestContext.Current.CancellationToken);
-        var firstService = database.CreateService(first);
-        var secondService = database.CreateService(second);
-        await firstService.SetPressed(new() { Name = "split", IsPressed = true });
-        await secondService.SetLamp("split", IlluminatedButtonLamp.Upper, true);
-        var result = await firstService.SetLamp("split", IlluminatedButtonLamp.Lower, true);
-        Assert.True(result.IsPressed);
-        Assert.True(result.UpperIsLit);
-        Assert.True(result.LowerIsLit);
-        Assert.False((await secondService.GetState("single")).IsLit);
-        Assert.Equal(2, (await secondService.GetAllButtonData()).Count);
-    }
-
-    [Theory]
-    [InlineData("INSERT INTO single_illuminated_button (name) VALUES ('missing')", PostgresErrorCodes.ForeignKeyViolation)]
-    [InlineData("INSERT INTO split_illuminated_button_lamp_state (name,upper_is_lit,lower_is_lit) VALUES ('single',false,false)", PostgresErrorCodes.ForeignKeyViolation)]
-    [InlineData("INSERT INTO single_illuminated_button_lamp_state (name,is_lit) VALUES ('split',false)", PostgresErrorCodes.ForeignKeyViolation)]
-    [InlineData("UPDATE single_illuminated_button_lamp_state SET is_lit=NULL WHERE name='single'", PostgresErrorCodes.NotNullViolation)]
-    [InlineData("UPDATE split_illuminated_button_lamp_state SET lower_is_lit=NULL WHERE name='split'", PostgresErrorCodes.NotNullViolation)]
-    [InlineData("INSERT INTO illuminated_button (name,station_id) VALUES ('single','test')", PostgresErrorCodes.UniqueViolation)]
-    public async Task DatabaseRejectsMissingParentsWrongLampTypesNullLampsAndDuplicateNames(string sql, string sqlState)
-    {
-        await database.ResetButtons();
-        var error = await Assert.ThrowsAsync<PostgresException>(() => database.Execute(sql));
-        Assert.Equal(sqlState, error.SqlState);
-    }
-
-    [Theory]
-    [InlineData("DELETE FROM single_illuminated_button_lamp_state WHERE name='single'")]
-    [InlineData("DELETE FROM illuminated_button_state WHERE name='single'")]
-    [InlineData("DELETE FROM single_illuminated_button_lamp_state WHERE name='single'; DELETE FROM single_illuminated_button WHERE name='single'")]
-    [InlineData("INSERT INTO split_illuminated_button VALUES ('single'); INSERT INTO split_illuminated_button_lamp_state VALUES ('single',true,false)")]
-    public async Task IncompleteOrAmbiguousMasterIsRejectedBeforePressOrLampUpdate(string sql)
-    {
-        await database.ResetButtons();
-        await database.Execute(sql);
-        await using var context = database.CreateContext();
-        var service = database.CreateService(context);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetState("single"));
-        await Assert.ThrowsAsync<InvalidOperationException>(service.GetAllButtonData);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetPressed(new() { Name = "single", IsPressed = true }));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetLamp("single", IlluminatedButtonLamp.Single, true));
-        Assert.Equal(0L, await database.Scalar("SELECT count(*) FROM illuminated_button_state WHERE is_pressed"));
-        Assert.Equal(0L, await database.Scalar("SELECT count(*) FROM single_illuminated_button_lamp_state WHERE is_lit"));
-    }
-
-    [Fact]
-    public async Task ResetStillReleasesCommonPressWhenMasterIsAmbiguousWithoutChangingLamps()
-    {
-        await database.ResetButtons();
-        await database.Execute("""
-            INSERT INTO split_illuminated_button VALUES ('single');
-            INSERT INTO split_illuminated_button_lamp_state VALUES ('single',true,false);
-            UPDATE single_illuminated_button_lamp_state SET is_lit=true WHERE name='single';
-            UPDATE illuminated_button_state SET is_pressed=true,operated_at='2026-12-01 12:00:00' WHERE name='single';
-            """);
-        await using var context = database.CreateContext();
-        await new IlluminatedButtonRepository(context).ResetPressedButtonsAsync(new(2026, 12, 1, 12, 0, 2));
-        Assert.Equal(false, await database.Scalar("SELECT is_pressed FROM illuminated_button_state WHERE name='single'"));
-        Assert.Equal(true, await database.Scalar("SELECT is_lit FROM single_illuminated_button_lamp_state WHERE name='single'"));
-        Assert.Equal(true, await database.Scalar("SELECT upper_is_lit FROM split_illuminated_button_lamp_state WHERE name='single'"));
-        Assert.Equal(false, await database.Scalar("SELECT lower_is_lit FROM split_illuminated_button_lamp_state WHERE name='single'"));
-    }
-
-    [Fact]
-    public async Task ResetUsesStrictOneSecondBoundaryAndLatestPressTime()
-    {
-        await database.ResetButtons();
-        await using var first = database.CreateContext();
-        await using var second = database.CreateContext();
-        var operation = new IlluminatedButtonRepository(first);
-        var reset = new IlluminatedButtonRepository(second);
-        var now = new DateTime(2026, 12, 1, 12, 0, 0);
-        await operation.SetPressed("split", true, now);
-        await reset.ResetPressedButtonsAsync(now.AddSeconds(1));
-        Assert.True((await operation.GetByName("split"))!.State.IsPressed);
-        await operation.SetPressed("split", true, now.AddMilliseconds(800));
-        await reset.ResetPressedButtonsAsync(now.AddMilliseconds(1001));
-        Assert.True((await operation.GetByName("split"))!.State.IsPressed);
-        await reset.ResetPressedButtonsAsync(now.AddMilliseconds(1801));
-        var result = (await operation.GetByName("split"))!.State;
-        Assert.False(result.IsPressed);
-        Assert.Equal(now.AddMilliseconds(1801), result.OperatedAt);
-        await operation.SetPressed("single", false, now);
-        await reset.ResetPressedButtonsAsync(now.AddSeconds(3));
-        Assert.Equal(now, (await operation.GetByName("single"))!.State.OperatedAt);
-    }
-
-    [Fact]
-    public async Task EfRegistrationPersistsBothStateTypesWithPreviousDayOperationTime()
-    {
-        await database.ResetButtons();
-        await using var context = database.CreateContext();
-        var now = new DateTime(2026, 12, 1, 12, 0, 0);
-        var dateTimeRepository = Mock.Of<IDateTimeRepository>(clock => clock.GetNow() == now);
-        context.IlluminatedButtons.AddRange(
-            new SingleIlluminatedButton { Name = "ef-single", StationId = "test",
-                State = new() { Name = "ef-single", OperatedAt = dateTimeRepository.GetNow().AddDays(-1) },
-                LampState = new() { Name = "ef-single", IsLit = true } },
-            new SplitIlluminatedButton { Name = "ef-split", StationId = "test",
-                State = new() { Name = "ef-split", OperatedAt = dateTimeRepository.GetNow().AddDays(-1) },
-                LampState = new() { Name = "ef-split", LowerIsLit = true } });
-        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
-        var repository = new IlluminatedButtonRepository(context);
-        var single = Assert.IsType<SingleIlluminatedButton>(await repository.GetByName("ef-single"));
-        var split = Assert.IsType<SplitIlluminatedButton>(await repository.GetByName("ef-split"));
+        var before = DateTime.Now.AddDays(-1).AddTicks(-10);
+        await _data.CreateButtons(true, false, true);
+        var after = DateTime.Now.AddDays(-1);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IIlluminatedButtonRepository>();
+        var single = Assert.IsType<SingleIlluminatedButton>(await repository.GetByName(_data.SingleName));
+        var split = Assert.IsType<SplitIlluminatedButton>(await repository.GetByName(_data.SplitName));
         Assert.True(single.LampState.IsLit);
+        Assert.False(split.LampState.UpperIsLit);
         Assert.True(split.LampState.LowerIsLit);
         Assert.False(single.State.IsPressed);
         Assert.False(split.State.IsPressed);
-        Assert.Equal(now.AddDays(-1), single.State.OperatedAt);
-        Assert.Equal(now.AddDays(-1), split.State.OperatedAt);
+        Assert.InRange(single.State.OperatedAt, before, after);
+        Assert.InRange(split.State.OperatedAt, before, after);
+    }
+
+    [Fact]
+    public async Task ResetUsesStrictOneSecondBoundaryAndLatestPressTimeWithoutChangingLamps()
+    {
+        await _data.CreateButtons(true, true, true);
+        await using var operationScope = factory.Services.CreateAsyncScope();
+        await using var resetScope = factory.Services.CreateAsyncScope();
+        var operation = operationScope.ServiceProvider.GetRequiredService<IIlluminatedButtonRepository>();
+        var reset = resetScope.ServiceProvider.GetRequiredService<IIlluminatedButtonRepository>();
+        // 共有ホストの実時計による復帰と競合しない未来時刻を使い、時素を待たずに判定する。
+        var now = DateTime.Today.AddDays(2);
+        await operation.SetPressed(_data.SplitName, true, now);
+        await reset.ResetPressedButtonsAsync(now.AddSeconds(1));
+        Assert.True((await operation.GetByName(_data.SplitName))!.State.IsPressed);
+        await operation.SetPressed(_data.SplitName, true, now.AddMilliseconds(800));
+        await reset.ResetPressedButtonsAsync(now.AddMilliseconds(1001));
+        Assert.True((await operation.GetByName(_data.SplitName))!.State.IsPressed);
+        await reset.ResetPressedButtonsAsync(now.AddMilliseconds(1801));
+        var split = Assert.IsType<SplitIlluminatedButton>(await operation.GetByName(_data.SplitName));
+        Assert.False(split.State.IsPressed);
+        Assert.Equal(now.AddMilliseconds(1801), split.State.OperatedAt);
+        Assert.True(split.LampState.UpperIsLit);
+        Assert.True(split.LampState.LowerIsLit);
+        await operation.SetPressed(_data.SingleName, false, now);
+        await reset.ResetPressedButtonsAsync(now.AddSeconds(3));
+        var single = Assert.IsType<SingleIlluminatedButton>(await operation.GetByName(_data.SingleName));
+        Assert.Equal(now, single.State.OperatedAt);
+        Assert.True(single.LampState.IsLit);
+    }
+
+    [Fact]
+    public async Task SeparateScopesOnlyUpdateTheirOwnStateColumns()
+    {
+        await _data.CreateButtons(false, false, false);
+        await using var firstScope = factory.Services.CreateAsyncScope();
+        await using var secondScope = factory.Services.CreateAsyncScope();
+        var first = firstScope.ServiceProvider.GetRequiredService<IIlluminatedButtonRepository>();
+        var second = secondScope.ServiceProvider.GetRequiredService<IIlluminatedButtonRepository>();
+        var old = Assert.IsType<SplitIlluminatedButton>(await second.GetByName(_data.SplitName));
+        await first.SetPressed(_data.SplitName, true, DateTime.Today.AddDays(2));
+        await second.SetUpperLamp(old.LampState, true);
+        await first.SetLowerLamp(old.LampState, true);
+        var result = Assert.IsType<SplitIlluminatedButton>(await first.GetByName(_data.SplitName));
+        Assert.True(result.State.IsPressed);
+        Assert.True(result.LampState.UpperIsLit);
+        Assert.True(result.LampState.LowerIsLit);
+        var single = Assert.IsType<SingleIlluminatedButton>(await second.GetByName(_data.SingleName));
+        Assert.False(single.LampState.IsLit);
+    }
+
+    [Fact]
+    public async Task DeleteByNameRemovesOnlyTheNamedButtonAndAllowsRepeatedCleanup()
+    {
+        await _data.CreateButtons(true, true, true);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IIlluminatedButtonRepository>();
+        await repository.DeleteByName(_data.SingleName);
+        await repository.DeleteByName(_data.SingleName);
+        Assert.Null(await repository.GetByName(_data.SingleName));
+        Assert.IsType<SplitIlluminatedButton>(await repository.GetByName(_data.SplitName));
+        await repository.DeleteByName(_data.SplitName);
+        Assert.Null(await repository.GetByName(_data.SplitName));
     }
 }

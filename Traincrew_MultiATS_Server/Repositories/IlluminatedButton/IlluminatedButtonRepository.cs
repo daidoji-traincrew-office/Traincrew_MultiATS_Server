@@ -12,6 +12,23 @@ public class IlluminatedButtonRepository(ApplicationDbContext context) : IIllumi
         .Include(button => ((SingleIlluminatedButton)button).LampState)
         .Include(button => ((SplitIlluminatedButton)button).LampState);
 
+    public async Task Create(Models.IlluminatedButton button)
+    {
+        context.IlluminatedButtons.Add(button);
+        await context.SaveChangesAsync();
+    }
+
+    public async Task DeleteByName(string name)
+    {
+        var button = await WithState().SingleOrDefaultAsync(button => button.Name == name);
+        if (button == null)
+        {
+            return;
+        }
+        context.IlluminatedButtons.Remove(button);
+        await context.SaveChangesAsync();
+    }
+
     public async Task<List<Models.IlluminatedButton>> GetAllWithState()
     {
         await ValidateDefinitions(context.IlluminatedButtons);
