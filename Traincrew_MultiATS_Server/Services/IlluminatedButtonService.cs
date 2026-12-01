@@ -40,9 +40,22 @@ public class IlluminatedButtonService(IIlluminatedButtonRepository repository) :
     public async Task<IlluminatedButtonData> SetLamp(string name, IlluminatedButtonLamp lamp, bool lit)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        if (!await repository.SetLamp(name, lamp, lit))
+        if (!Enum.IsDefined(lamp))
         {
-            throw new ArgumentException("Invalid illuminated button name or lamp", nameof(lamp));
+            throw new ArgumentOutOfRangeException(nameof(lamp));
+        }
+        var button = await repository.GetByName(name) ?? throw new ArgumentException("Invalid illuminated button name", nameof(name));
+        // 名前の解決後、状態の型を確認してから対応するUPDATEだけを呼び出す。
+        var changed = (button.State, lamp) switch
+        {
+            (SingleIlluminatedButtonState state, IlluminatedButtonLamp.Single) => await repository.SetSingleLamp(state, lit),
+            (SplitIlluminatedButtonState state, IlluminatedButtonLamp.Upper) => await repository.SetUpperLamp(state, lit),
+            (SplitIlluminatedButtonState state, IlluminatedButtonLamp.Lower) => await repository.SetLowerLamp(state, lit),
+            _ => throw new ArgumentException("Lamp does not belong to this illuminated button kind", nameof(lamp))
+        };
+        if (!changed)
+        {
+            throw new InvalidOperationException("Illuminated button state changed or was removed during the update");
         }
         return await GetState(name);
     }
@@ -51,9 +64,9 @@ public class IlluminatedButtonService(IIlluminatedButtonRepository repository) :
     {
         Name = button.Name,
         Kind = button.Kind,
-        IsPressed = button.IsPressed,
-        IsLit = button.IsLit,
-        UpperIsLit = button.UpperIsLit,
-        LowerIsLit = button.LowerIsLit
+        IsPressed = button.State.IsPressed,
+        IsLit = (button.State as SingleIlluminatedButtonState)?.IsLit,
+        UpperIsLit = (button.State as SplitIlluminatedButtonState)?.UpperIsLit,
+        LowerIsLit = (button.State as SplitIlluminatedButtonState)?.LowerIsLit
     };
 }

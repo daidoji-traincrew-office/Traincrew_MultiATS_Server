@@ -4,7 +4,7 @@ using Traincrew_MultiATS_Server.Common.Models;
 
 namespace Traincrew_MultiATS_Server.Models;
 
-/// <summary>点灯式ボタンの定義と状態。登録・灯室の構成変更はマスター整備時に行う。</summary>
+/// <summary>点灯式ボタンの設備定義。可変状態は別テーブルで保持する。</summary>
 [Table("illuminated_button")]
 public class IlluminatedButton
 {
@@ -12,8 +12,5 @@ public class IlluminatedButton
     public required string Name { get; init; }
     public required string StationId { get; init; }
     public IlluminatedButtonKind Kind { get; init; }
-    public bool IsPressed { get; set; }
-    public bool? IsLit { get; set; }
-    public bool? UpperIsLit { get; set; }
-    public bool? LowerIsLit { get; set; }
+    public required IlluminatedButtonState State { get; init; }
 }

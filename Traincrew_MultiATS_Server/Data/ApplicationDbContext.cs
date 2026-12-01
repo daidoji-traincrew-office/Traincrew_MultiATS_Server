@@ -40,6 +40,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<SwitchingMachineRoute> SwitchingMachineRoutes { get; set; }
     public DbSet<Lever> Levers { get; set; }
     public DbSet<IlluminatedButton> IlluminatedButtons { get; set; }
+    public DbSet<IlluminatedButtonState> IlluminatedButtonStates { get; set; }
     public DbSet<DestinationButton> DestinationButtons { get; set; }
     public DbSet<DestinationButtonState> DestinationButtonStates { get; set; }
     public DbSet<SignalRoute> SignalRoutes { get; internal set; }
@@ -146,6 +147,16 @@ public class ApplicationDbContext : DbContext
             .HasOne(l => l.LeverState)
             .WithOne()
             .HasForeignKey<LeverState>(ls => ls.Id);
+        modelBuilder.HasPostgresEnum<Common.Models.IlluminatedButtonKind>();
+        modelBuilder.Entity<IlluminatedButtonState>()
+            .HasDiscriminator(state => state.Kind)
+            .HasValue<SingleIlluminatedButtonState>(Common.Models.IlluminatedButtonKind.Single)
+            .HasValue<SplitIlluminatedButtonState>(Common.Models.IlluminatedButtonKind.Split);
+        modelBuilder.Entity<IlluminatedButton>()
+            .HasOne(button => button.State)
+            .WithOne()
+            .HasForeignKey<IlluminatedButtonState>(state => new { state.Name, state.Kind })
+            .HasPrincipalKey<IlluminatedButton>(button => new { button.Name, button.Kind });
         modelBuilder.Entity<IlluminatedButton>()
             .HasOne<Station>()
             .WithMany()

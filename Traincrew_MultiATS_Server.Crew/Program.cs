@@ -24,13 +24,13 @@ using Traincrew_MultiATS_Server.Initialization.JsonLoaders;
 using Traincrew_MultiATS_Server.Repositories.ClosedCircuitLockTrackCircuit;
 using Traincrew_MultiATS_Server.Repositories.Datetime;
 using Traincrew_MultiATS_Server.Repositories.DestinationButton;
-using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 using Traincrew_MultiATS_Server.Repositories.Diagram;
 using Traincrew_MultiATS_Server.Repositories.DiagramTrain;
 using Traincrew_MultiATS_Server.Repositories.DirectionRoute;
 using Traincrew_MultiATS_Server.Repositories.DirectionSelfControlLever;
 using Traincrew_MultiATS_Server.Repositories.Discord;
 using Traincrew_MultiATS_Server.Repositories.General;
+using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 using Traincrew_MultiATS_Server.Repositories.InterlockingObject;
 using Traincrew_MultiATS_Server.Repositories.Lever;
 using Traincrew_MultiATS_Server.Repositories.Lock;
@@ -559,10 +559,10 @@ public class Program
             .AddSingleton<ICacheGate, CacheGate>()
             .AddScoped<IDateTimeRepository, DateTimeRepository>()
             .AddScoped<IDestinationButtonRepository, DestinationButtonRepository>()
-            .AddScoped<IIlluminatedButtonRepository, IlluminatedButtonRepository>()
             .AddScoped<IDirectionRouteRepository, DirectionRouteRepository>()
             .AddScoped<IDirectionSelfControlLeverRepository, DirectionSelfControlLeverRepository>()
             .AddScoped<IGeneralRepository, GeneralRepository>()
+            .AddScoped<IIlluminatedButtonRepository, IlluminatedButtonRepository>()
             .AddScoped<IInterlockingObjectRepository, InterlockingObjectRepository>()
             .AddScoped<ILockRepository, LockRepository>()
             .AddScoped<ILockConditionRepository, LockConditionRepository>()

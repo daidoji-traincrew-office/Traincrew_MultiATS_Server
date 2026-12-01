@@ -1,5 +1,3 @@
-using System.Security.Claims;
-using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -9,32 +7,47 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Moq;
 using OpenIddict.Validation.AspNetCore;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
 using Traincrew_MultiATS_Server.Common.Contract;
 using Traincrew_MultiATS_Server.Common.Models;
 using Traincrew_MultiATS_Server.Hubs;
+using Traincrew_MultiATS_Server.IT.Fixture;
 using Traincrew_MultiATS_Server.Repositories.Mutex;
+using Traincrew_MultiATS_Server.Repositories.Station;
 using Traincrew_MultiATS_Server.Services;
-using Traincrew_MultiATS_Server.UT.TestHelpers;
 
-namespace Traincrew_MultiATS_Server.UT.Services;
+namespace Traincrew_MultiATS_Server.IT.Hubs;
 
-public class IlluminatedButtonHubTest
+[Collection("IlluminatedButtons")]
+public class IlluminatedButtonHubTest(IlluminatedButtonDatabase database)
 {
     [Fact]
     public async Task RealHubAndFacadeAcceptPressReleaseWithoutChangingLamps()
     {
-        await using var fixture = await IlluminatedButtonTest.Fixture.Create();
-        await fixture.Service.SetLamp("split", IlluminatedButtonLamp.Upper, true);
-        var service = fixture.Service;
+        await database.ResetButtons();
+        await using var context = database.CreateContext();
+        var service = database.CreateService(context);
+        await service.SetLamp("split", IlluminatedButtonLamp.Upper, true);
         using var server = new TestServer(new WebHostBuilder().ConfigureServices(services =>
         {
             services.AddRouting();
             services.AddSignalR();
-            services.AddAllMocks();
+            services.AddSingleton(Mock.Of<IStationRepository>());
+            services.AddSingleton(Mock.Of<ILeverService>());
+            services.AddSingleton(Mock.Of<IDestinationButtonService>());
+            services.AddSingleton(Mock.Of<IDirectionSelfControlLeverService>());
+            services.AddSingleton(Mock.Of<IRouteCentralControlLeverService>());
+            services.AddSingleton(Mock.Of<ITrackCircuitService>());
+            services.AddSingleton(Mock.Of<ITtcStationControlService>());
+            services.AddSingleton(Mock.Of<ISwitchingMachineService>());
+            services.AddSingleton(Mock.Of<IDirectionRouteService>());
+            services.AddSingleton(Mock.Of<IServerService>());
             services.AddSingleton<IIlluminatedButtonService>(service);
             services.AddSingleton<IMutexRepository, MutexRepository>();
-            services.UseRealService<IInterlockingService, InterlockingService>();
+            services.AddScoped<IInterlockingService, InterlockingService>();
             services.AddAuthentication(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme)
                 .AddScheme<AuthenticationSchemeOptions, TestAuthentication>(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme, _ => { });
             services.AddAuthorization(options => options.AddPolicy("InterlockingPolicy", policy => policy.RequireAuthenticatedUser()));

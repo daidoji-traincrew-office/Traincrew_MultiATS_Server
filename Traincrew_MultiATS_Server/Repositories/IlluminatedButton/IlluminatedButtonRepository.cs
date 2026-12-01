@@ -1,35 +1,35 @@
 using Microsoft.EntityFrameworkCore;
-using Traincrew_MultiATS_Server.Common.Models;
 using Traincrew_MultiATS_Server.Data;
+using Traincrew_MultiATS_Server.Models;
 
 namespace Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 
-/// <summary>更新対象の列だけを書き換え、別プロセスの押下・灯室更新を上書きしない。</summary>
+/// <summary>可変状態の対象列だけを更新し、別プロセスの更新を上書きしない。</summary>
 public class IlluminatedButtonRepository(ApplicationDbContext context) : IIlluminatedButtonRepository
 {
     public Task<List<Models.IlluminatedButton>> GetAllWithState() =>
-        context.IlluminatedButtons.AsNoTracking().ToListAsync();
+        context.IlluminatedButtons.AsNoTracking().Include(button => button.State).ToListAsync();
 
     public Task<Models.IlluminatedButton?> GetByName(string name) =>
-        context.IlluminatedButtons.AsNoTracking().SingleOrDefaultAsync(button => button.Name == name);
+        context.IlluminatedButtons.AsNoTracking().Include(button => button.State)
+            .SingleOrDefaultAsync(button => button.Name == name);
 
     public async Task<bool> SetPressed(string name, bool pressed) =>
-        await context.IlluminatedButtons.Where(button => button.Name == name)
-            .ExecuteUpdateAsync(update => update.SetProperty(button => button.IsPressed, pressed)) == 1;
+        await context.IlluminatedButtonStates.Where(state => state.Name == name)
+            .ExecuteUpdateAsync(update => update.SetProperty(state => state.IsPressed, pressed)) == 1;
 
-    public async Task<bool> SetLamp(string name, IlluminatedButtonLamp lamp, bool lit)
-    {
-        var buttons = context.IlluminatedButtons.Where(button => button.Name == name);
-        var changed = lamp switch
-        {
-            IlluminatedButtonLamp.Single => await buttons.Where(button => button.Kind == IlluminatedButtonKind.Single)
-                .ExecuteUpdateAsync(update => update.SetProperty(button => button.IsLit, lit)),
-            IlluminatedButtonLamp.Upper => await buttons.Where(button => button.Kind == IlluminatedButtonKind.Split)
-                .ExecuteUpdateAsync(update => update.SetProperty(button => button.UpperIsLit, lit)),
-            IlluminatedButtonLamp.Lower => await buttons.Where(button => button.Kind == IlluminatedButtonKind.Split)
-                .ExecuteUpdateAsync(update => update.SetProperty(button => button.LowerIsLit, lit)),
-            _ => throw new ArgumentOutOfRangeException(nameof(lamp))
-        };
-        return changed == 1;
-    }
+    public async Task<bool> SetSingleLamp(SingleIlluminatedButtonState state, bool lit) =>
+        await context.IlluminatedButtonStates.OfType<SingleIlluminatedButtonState>()
+            .Where(current => current.Name == state.Name)
+            .ExecuteUpdateAsync(update => update.SetProperty(current => current.IsLit, lit)) == 1;
+
+    public async Task<bool> SetUpperLamp(SplitIlluminatedButtonState state, bool lit) =>
+        await context.IlluminatedButtonStates.OfType<SplitIlluminatedButtonState>()
+            .Where(current => current.Name == state.Name)
+            .ExecuteUpdateAsync(update => update.SetProperty(current => current.UpperIsLit, lit)) == 1;
+
+    public async Task<bool> SetLowerLamp(SplitIlluminatedButtonState state, bool lit) =>
+        await context.IlluminatedButtonStates.OfType<SplitIlluminatedButtonState>()
+            .Where(current => current.Name == state.Name)
+            .ExecuteUpdateAsync(update => update.SetProperty(current => current.LowerIsLit, lit)) == 1;
 }

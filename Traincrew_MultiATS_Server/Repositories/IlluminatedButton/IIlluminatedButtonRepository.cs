@@ -1,12 +1,14 @@
-using Traincrew_MultiATS_Server.Common.Models;
+using Traincrew_MultiATS_Server.Models;
 
 namespace Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 
-/// <summary>共有DBを使うため、Crewと連動プロセスから同じ状態を参照できる。</summary>
+/// <summary>共有DBの状態参照と列単位更新。灯更新には対応する状態型だけを渡せる。</summary>
 public interface IIlluminatedButtonRepository
 {
     Task<List<Models.IlluminatedButton>> GetAllWithState();
     Task<Models.IlluminatedButton?> GetByName(string name);
     Task<bool> SetPressed(string name, bool pressed);
-    Task<bool> SetLamp(string name, IlluminatedButtonLamp lamp, bool lit);
+    Task<bool> SetSingleLamp(SingleIlluminatedButtonState state, bool lit);
+    Task<bool> SetUpperLamp(SplitIlluminatedButtonState state, bool lit);
+    Task<bool> SetLowerLamp(SplitIlluminatedButtonState state, bool lit);
 }

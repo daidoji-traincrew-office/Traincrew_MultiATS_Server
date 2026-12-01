@@ -8,6 +8,7 @@ public static class EnumTypeMapper
 {
     public static void MapEnumForNpgsql(INpgsqlTypeMapper typeMapper)
     {
+        typeMapper.MapEnum<IlluminatedButtonKind>();
         typeMapper.MapEnum<LockType>();
         typeMapper.MapEnum<NR>();
         typeMapper.MapEnum<NRC>();

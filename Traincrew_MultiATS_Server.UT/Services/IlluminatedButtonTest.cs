@@ -1,11 +1,9 @@
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
+using Moq;
 using Traincrew_MultiATS_Server.Common.Models;
-using Traincrew_MultiATS_Server.Data;
 using Traincrew_MultiATS_Server.Models;
 using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 using Traincrew_MultiATS_Server.Services;
-using System.Text.Json;
 
 namespace Traincrew_MultiATS_Server.UT.Services;
 
@@ -18,32 +16,37 @@ public class IlluminatedButtonTest
     [InlineData(true, true)]
     public async Task SplitLampsRemainIndependentThroughPressAndRelease(bool upper, bool lower)
     {
-        await using var fixture = await Fixture.Create();
-        var service = fixture.Service;
-        await service.SetLamp("split", IlluminatedButtonLamp.Upper, upper);
-        await service.SetLamp("split", IlluminatedButtonLamp.Lower, lower);
+        var state = new SplitIlluminatedButtonState { Name = "split", UpperIsLit = upper, LowerIsLit = lower };
+        var repository = RepositoryFor(state);
+        var service = new IlluminatedButtonService(repository.Object);
+        repository.Setup(mock => mock.SetPressed(state.Name, It.IsAny<bool>()))
+            .Callback<string, bool>((_, pressed) => state.IsPressed = pressed).ReturnsAsync(true);
         foreach (var pressed in new[] { true, false })
         {
-            var result = await service.SetPressed(new() { Name = "split", IsPressed = pressed });
+            var result = await service.SetPressed(new() { Name = state.Name, IsPressed = pressed });
             Assert.Equal(pressed, result.IsPressed);
             Assert.Equal(upper, result.UpperIsLit);
             Assert.Equal(lower, result.LowerIsLit);
             Assert.Null(result.IsLit);
-            Assert.Equal(result.UpperIsLit, (await service.GetState("split")).UpperIsLit);
-            Assert.Equal(result.LowerIsLit, (await service.GetState("split")).LowerIsLit);
         }
+        repository.Verify(mock => mock.SetSingleLamp(It.IsAny<SingleIlluminatedButtonState>(), It.IsAny<bool>()), Times.Never);
+        repository.Verify(mock => mock.SetUpperLamp(It.IsAny<SplitIlluminatedButtonState>(), It.IsAny<bool>()), Times.Never);
+        repository.Verify(mock => mock.SetLowerLamp(It.IsAny<SplitIlluminatedButtonState>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SingleLampDoesNotFollowPress(bool lit)
+    public async Task SingleLampRemainsIndependentThroughPressAndRelease(bool lit)
     {
-        await using var fixture = await Fixture.Create();
-        await fixture.Service.SetLamp("single", IlluminatedButtonLamp.Single, lit);
+        var state = new SingleIlluminatedButtonState { Name = "single", IsLit = lit };
+        var repository = RepositoryFor(state);
+        var service = new IlluminatedButtonService(repository.Object);
+        repository.Setup(mock => mock.SetPressed(state.Name, It.IsAny<bool>()))
+            .Callback<string, bool>((_, pressed) => state.IsPressed = pressed).ReturnsAsync(true);
         foreach (var pressed in new[] { true, false })
         {
-            var result = await fixture.Service.SetPressed(new() { Name = "single", IsPressed = pressed });
+            var result = await service.SetPressed(new() { Name = state.Name, IsPressed = pressed });
             Assert.Equal(pressed, result.IsPressed);
             Assert.Equal(lit, result.IsLit);
             Assert.Null(result.UpperIsLit);
@@ -51,34 +54,72 @@ public class IlluminatedButtonTest
         }
     }
 
-    [Fact]
-    public async Task SeparateContextsUpdateOnlyTheirOwnColumns()
+    [Theory]
+    [InlineData(IlluminatedButtonLamp.Single)]
+    [InlineData(IlluminatedButtonLamp.Upper)]
+    [InlineData(IlluminatedButtonLamp.Lower)]
+    public async Task LampUpdateDispatchesToOnlyTheMatchingTypedRepositoryMethod(IlluminatedButtonLamp lamp)
     {
-        await using var fixture = await Fixture.Create();
-        await using var other = new ButtonContext(fixture.Options);
-        var otherService = new IlluminatedButtonService(new IlluminatedButtonRepository(other));
-        // A stale tracked entity must not overwrite a subsequent update from another process.
-        await other.IlluminatedButtons.AsTracking().SingleAsync(button => button.Name == "split", TestContext.Current.CancellationToken);
-        await fixture.Service.SetPressed(new() { Name = "split", IsPressed = true });
-        await otherService.SetLamp("split", IlluminatedButtonLamp.Upper, true);
-        var result = await fixture.Service.SetLamp("split", IlluminatedButtonLamp.Lower, true);
+        IlluminatedButtonState state = lamp == IlluminatedButtonLamp.Single
+            ? new SingleIlluminatedButtonState { Name = "button", IsPressed = true }
+            : new SplitIlluminatedButtonState { Name = "button", IsPressed = true };
+        var repository = RepositoryFor(state);
+        if (state is SingleIlluminatedButtonState single)
+        {
+            repository.Setup(mock => mock.SetSingleLamp(single, true)).Callback(() => single.IsLit = true).ReturnsAsync(true);
+        }
+        else if (state is SplitIlluminatedButtonState split)
+        {
+            if (lamp == IlluminatedButtonLamp.Upper)
+            {
+                repository.Setup(mock => mock.SetUpperLamp(split, true)).Callback(() => split.UpperIsLit = true).ReturnsAsync(true);
+            }
+            else
+            {
+                repository.Setup(mock => mock.SetLowerLamp(split, true)).Callback(() => split.LowerIsLit = true).ReturnsAsync(true);
+            }
+        }
+        var result = await new IlluminatedButtonService(repository.Object).SetLamp(state.Name, lamp, true);
         Assert.True(result.IsPressed);
-        Assert.True(result.UpperIsLit);
-        Assert.True(result.LowerIsLit);
-        Assert.False((await otherService.GetState("single")).IsPressed);
+        Assert.Equal(lamp == IlluminatedButtonLamp.Single ? true : null, result.IsLit);
+        Assert.Equal(lamp == IlluminatedButtonLamp.Single ? null : lamp == IlluminatedButtonLamp.Upper, result.UpperIsLit);
+        Assert.Equal(lamp == IlluminatedButtonLamp.Single ? null : lamp == IlluminatedButtonLamp.Lower, result.LowerIsLit);
+        repository.VerifyAll();
+        repository.Verify(mock => mock.SetPressed(It.IsAny<string>(), It.IsAny<bool>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(IlluminatedButtonKind.Single, IlluminatedButtonLamp.Upper)]
+    [InlineData(IlluminatedButtonKind.Single, IlluminatedButtonLamp.Lower)]
+    [InlineData(IlluminatedButtonKind.Split, IlluminatedButtonLamp.Single)]
+    public async Task WrongLampIsRejectedBeforeAnyRepositoryUpdate(IlluminatedButtonKind kind, IlluminatedButtonLamp lamp)
+    {
+        IlluminatedButtonState state = kind == IlluminatedButtonKind.Single
+            ? new SingleIlluminatedButtonState { Name = "button" }
+            : new SplitIlluminatedButtonState { Name = "button" };
+        var repository = RepositoryFor(state);
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => new IlluminatedButtonService(repository.Object).SetLamp(state.Name, lamp, true));
+        Assert.Equal("lamp", error.ParamName);
+        repository.Verify(mock => mock.GetByName(state.Name), Times.Once);
+        repository.VerifyNoOtherCalls();
     }
 
     [Fact]
-    public async Task InvalidNamesAndLampChannelsAreRejectedWithoutRegisteringButtons()
+    public async Task UndefinedLampIsRejectedBeforeAnyRepositoryCall()
     {
-        await using var fixture = await Fixture.Create();
-        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.SetPressed(new() { Name = "unknown", IsPressed = true }));
-        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.SetLamp("single", IlluminatedButtonLamp.Upper, true));
-        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.SetLamp("split", IlluminatedButtonLamp.Single, true));
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => fixture.Service.SetLamp("split", (IlluminatedButtonLamp)99, true));
-        Assert.Equal(2, (await fixture.Service.GetAllButtonData()).Count);
-        Assert.False((await fixture.Service.GetState("single")).IsLit);
-        Assert.False((await fixture.Service.GetState("split")).UpperIsLit);
+        var repository = new Mock<IIlluminatedButtonRepository>(MockBehavior.Strict);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => new IlluminatedButtonService(repository.Object).SetLamp("test", (IlluminatedButtonLamp)99, true));
+        repository.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task MissingNameIsDistinguishedFromWrongLamp()
+    {
+        var repository = new Mock<IIlluminatedButtonRepository>(MockBehavior.Strict);
+        repository.Setup(mock => mock.GetByName("missing")).ReturnsAsync((IlluminatedButton?)null);
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => new IlluminatedButtonService(repository.Object).SetLamp("missing", IlluminatedButtonLamp.Single, true));
+        Assert.Equal("name", error.ParamName);
+        repository.VerifyAll();
     }
 
     [Fact]
@@ -94,50 +135,19 @@ public class IlluminatedButtonTest
     public void ExistingDestinationButtonContractIsUnchanged()
     {
         var original = new DestinationButtonState { Name = "legacy", IsRaised = RaiseDrop.Drop, OperatedAt = new(2026, 1, 1) };
-        var json = JsonSerializer.Serialize(DestinationButtonService.ToDestinationButtonData(original));
-        using var data = JsonDocument.Parse(json);
+        using var data = JsonDocument.Parse(JsonSerializer.Serialize(DestinationButtonService.ToDestinationButtonData(original)));
         Assert.Equal(3, data.RootElement.EnumerateObject().Count());
         Assert.Equal((int)RaiseDrop.Drop, data.RootElement.GetProperty("IsRaised").GetInt32());
         Assert.Empty(new DataToInterlocking().IlluminatedButtons);
     }
 
-    // Isolate the new table so relational UPDATE behavior runs on Linux without production DB access.
-    internal sealed class ButtonContext(DbContextOptions<ApplicationDbContext> options) : ApplicationDbContext(options)
+    private static Mock<IIlluminatedButtonRepository> RepositoryFor(IlluminatedButtonState state)
     {
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        var repository = new Mock<IIlluminatedButtonRepository>(MockBehavior.Strict);
+        repository.Setup(mock => mock.GetByName(state.Name)).ReturnsAsync(new IlluminatedButton
         {
-            foreach (var entity in modelBuilder.Model.GetEntityTypes()
-                         .Where(entity => entity.ClrType != typeof(IlluminatedButton)).ToList())
-            {
-                modelBuilder.Ignore(entity.ClrType);
-            }
-            modelBuilder.Entity<IlluminatedButton>();
-        }
-    }
-
-    internal sealed class Fixture(SqliteConnection connection, ButtonContext context, DbContextOptions<ApplicationDbContext> options) : IAsyncDisposable
-    {
-        public DbContextOptions<ApplicationDbContext> Options { get; } = options;
-        public IlluminatedButtonService Service { get; } = new(new IlluminatedButtonRepository(context));
-
-        public static async Task<Fixture> Create()
-        {
-            var connection = new SqliteConnection("Data Source=:memory:");
-            await connection.OpenAsync();
-            var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options;
-            var context = new ButtonContext(options);
-            await context.Database.EnsureCreatedAsync();
-            context.IlluminatedButtons.AddRange(
-                new() { Name = "single", StationId = "test", Kind = IlluminatedButtonKind.Single, IsLit = false },
-                new() { Name = "split", StationId = "test", Kind = IlluminatedButtonKind.Split, UpperIsLit = false, LowerIsLit = false });
-            await context.SaveChangesAsync();
-            return new(connection, context, options);
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await context.DisposeAsync();
-            await connection.DisposeAsync();
-        }
+            Name = state.Name, StationId = "test", Kind = state.Kind, State = state
+        });
+        return repository;
     }
 }
