@@ -13,6 +13,10 @@
 連動処理は共有DBの `IIlluminatedButtonService.GetState(name)` で押下と各灯室を個別参照できる。
 `SetLamp(name, IlluminatedButtonLamp.Single / Upper / Lower, lit)` で一灯だけ更新する。
 更新SQLは対象列だけを変更するため、Crewと連動プロセスの更新が互いの列を上書きしない。
+更新メソッドの戻り値は、UPDATE後の再読取時点のスナップショットである。
+UPDATEと再読取は一つの原子的操作ではなく、その間に別プロセスが更新した値を含む場合がある。
+自分の操作直後の全状態を確定する応答としては使わない。複数状態を一周期の判断に使う場合は、
+連動側で必要な読取・更新を同じトランザクション等にまとめる設計が別途必要になる。
 連動側からサービスを利用するときは同じ `ApplicationDbContext` のDBと、
 `IIlluminatedButtonRepository` / `IIlluminatedButtonService` のDI登録を使う。
 実際のリレー条件への割り当てはマスター整備時に行う。
