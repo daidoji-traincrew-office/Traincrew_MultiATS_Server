@@ -1,18 +1,19 @@
 using Microsoft.EntityFrameworkCore;
 using Traincrew_MultiATS_Server.Data;
 using Traincrew_MultiATS_Server.Models;
+using ButtonDefinition = Traincrew_MultiATS_Server.Models.IlluminatedButton;
 
 namespace Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 
 /// <summary>可変状態の対象列だけを更新し、別プロセスの更新を上書きしない。</summary>
 public class IlluminatedButtonRepository(ApplicationDbContext context) : IIlluminatedButtonRepository
 {
-    private IQueryable<Models.IlluminatedButton> WithState() => context.IlluminatedButtons.AsNoTracking()
+    private IQueryable<ButtonDefinition> WithState() => context.IlluminatedButtons.AsNoTracking()
         .Include(button => button.State)
         .Include(button => ((SingleIlluminatedButton)button).LampState)
         .Include(button => ((SplitIlluminatedButton)button).LampState);
 
-    public async Task Create(Models.IlluminatedButton button)
+    public async Task Create(ButtonDefinition button)
     {
         context.IlluminatedButtons.Add(button);
         await context.SaveChangesAsync();
@@ -29,21 +30,57 @@ public class IlluminatedButtonRepository(ApplicationDbContext context) : IIllumi
         await context.SaveChangesAsync();
     }
 
-    public async Task<List<Models.IlluminatedButton>> GetAllWithState()
+    public async Task<List<ButtonDefinition>> GetAllWithState()
     {
-        await ValidateDefinitions(context.IlluminatedButtons);
-        return await WithState().ToListAsync();
+        var rows = await ReadSnapshots(context.IlluminatedButtons).ToListAsync();
+        return rows.Select(ToDefinition).ToList();
     }
 
-    public async Task<Models.IlluminatedButton?> GetByName(string name)
+    public async Task<ButtonDefinition?> GetByName(string name)
     {
-        await ValidateDefinitions(context.IlluminatedButtons.Where(button => button.Name == name));
-        return await WithState().SingleOrDefaultAsync(button => button.Name == name);
+        var row = await ReadSnapshots(context.IlluminatedButtons.Where(button => button.Name == name)).SingleOrDefaultAsync();
+        return row == null ? null : ToDefinition(row);
+    }
+
+    // 抽象TPTを先に実体化しない。子なし／両子も親の行として残し、同じSELECTの結果で検査する。
+    private IQueryable<ButtonSnapshot> ReadSnapshots(IQueryable<ButtonDefinition> buttons) =>
+        buttons.AsNoTracking().AsSingleQuery().Select(button => new ButtonSnapshot
+        {
+            Name = button.Name,
+            StationId = button.StationId,
+            Single = context.Set<SingleIlluminatedButton>().Any(single => single.Name == button.Name),
+            Split = context.Set<SplitIlluminatedButton>().Any(split => split.Name == button.Name),
+            State = context.IlluminatedButtonStates.FirstOrDefault(state => state.Name == button.Name),
+            SingleLamp = context.Set<SingleIlluminatedButtonLampState>().FirstOrDefault(state => state.Name == button.Name),
+            SplitLamp = context.Set<SplitIlluminatedButtonLampState>().FirstOrDefault(state => state.Name == button.Name)
+        });
+
+    private static ButtonDefinition ToDefinition(ButtonSnapshot row)
+    {
+        if (row.Single == row.Split || row.State == null
+            || (row.Single && row.SingleLamp == null) || (row.Split && row.SplitLamp == null))
+        {
+            throw new InvalidOperationException("Illuminated button definition or state is incomplete or ambiguous");
+        }
+        return row.Single
+            ? new SingleIlluminatedButton { Name = row.Name, StationId = row.StationId, State = row.State, LampState = row.SingleLamp! }
+            : new SplitIlluminatedButton { Name = row.Name, StationId = row.StationId, State = row.State, LampState = row.SplitLamp! };
+    }
+
+    private sealed class ButtonSnapshot
+    {
+        public required string Name { get; init; }
+        public required string StationId { get; init; }
+        public bool Single { get; init; }
+        public bool Split { get; init; }
+        public IlluminatedButtonState? State { get; init; }
+        public SingleIlluminatedButtonLampState? SingleLamp { get; init; }
+        public SplitIlluminatedButtonLampState? SplitLamp { get; init; }
     }
 
     // TPTの兄弟テーブルの排他と従属状態の存在はマスター側の責務。
     // 不正なマスターを一方の型として黙って実体化せず、参照・操作を拒否する。
-    private async Task ValidateDefinitions(IQueryable<Models.IlluminatedButton> buttons)
+    private async Task ValidateDefinitions(IQueryable<ButtonDefinition> buttons)
     {
         var invalid = await buttons.Select(button => new
         {
@@ -84,7 +121,7 @@ public class IlluminatedButtonRepository(ApplicationDbContext context) : IIllumi
 
     public async Task ResetPressedButtonsAsync(DateTime now)
     {
-        var cutoff = now.AddSeconds(-Constants.Constants.DestinationButtonAutoDropDelay);
+        var cutoff = now.AddSeconds(-Constants.Constants.IlluminatedButtonAutoReleaseDelay);
         await context.IlluminatedButtonStates
             .Where(state => state.IsPressed && state.OperatedAt < cutoff)
             .ExecuteUpdateAsync(update => update.SetProperty(state => state.IsPressed, false)

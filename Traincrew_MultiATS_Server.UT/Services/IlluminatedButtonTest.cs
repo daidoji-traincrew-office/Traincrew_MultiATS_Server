@@ -154,6 +154,40 @@ public class IlluminatedButtonTest
     }
 
     [Fact]
+    public async Task SuccessfulPressCanStillFailWhileReadingItsResponse()
+    {
+        var repository = new Mock<IIlluminatedButtonRepository>(MockBehavior.Strict);
+        var written = false;
+        var readError = new InvalidOperationException("definition changed after update");
+        repository.Setup(mock => mock.SetPressed("button", true, It.IsAny<DateTime>()))
+            .Callback(() => written = true).ReturnsAsync(true);
+        repository.Setup(mock => mock.GetByName("button")).ThrowsAsync(readError);
+        var service = new IlluminatedButtonService(repository.Object, Mock.Of<IDateTimeRepository>());
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetPressed(new() { Name = "button", IsPressed = true }));
+
+        Assert.True(written);
+        Assert.Same(readError, error);
+        repository.VerifyAll();
+        repository.Verify(mock => mock.SetPressed("button", true, It.IsAny<DateTime>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task LampUpdateMissKeepsItsExistingErrorCategory()
+    {
+        var state = Single("button");
+        var repository = RepositoryFor(state);
+        repository.Setup(mock => mock.SetSingleLamp(state.LampState, true)).ReturnsAsync(false);
+        var service = new IlluminatedButtonService(repository.Object, Mock.Of<IDateTimeRepository>());
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetLamp("button", IlluminatedButtonLamp.Single, true));
+
+        Assert.Equal("Illuminated button state changed or was removed during the update", error.Message);
+        repository.Verify(mock => mock.GetByName("button"), Times.Once);
+        repository.VerifyAll();
+    }
+
+    [Fact]
     public void OperationCannotCarryLampChangesAndRequiresPressedState()
     {
         var operation = JsonSerializer.Deserialize<IlluminatedButtonOperation>("""{"Name":"single","IsPressed":true,"IsLit":false}""")!;

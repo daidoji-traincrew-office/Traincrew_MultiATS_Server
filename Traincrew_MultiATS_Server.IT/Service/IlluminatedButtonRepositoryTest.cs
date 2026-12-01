@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Traincrew_MultiATS_Server.Common.Models;
 using Traincrew_MultiATS_Server.Data;
@@ -96,7 +97,7 @@ public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory) : IA
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task PressAndReleaseUseThreeDatabaseCommands(bool split)
+    public async Task PressAndReleaseUseTwoDatabaseCommands(bool split)
     {
         await _data.CreateButtons(true, true, false);
         await using var scope = factory.Services.CreateAsyncScope();
@@ -107,7 +108,8 @@ public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory) : IA
         {
             using var counter = new DbCommandCounter(context);
             var result = await service.SetPressed(new() { Name = name, IsPressed = pressed });
-            Assert.Equal(3, counter.Count);
+            // EF/Npgsql更新時に往復が増えていないかを検知する。速度の保証や通信契約ではない。
+            Assert.Equal(2, counter.Count);
             Assert.Equal(pressed, result.IsPressed);
             Assert.Equal(split ? IlluminatedButtonKind.Split : IlluminatedButtonKind.Single, result.Kind);
             Assert.Equal(split ? null : true, result.IsLit);
@@ -146,6 +148,140 @@ public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory) : IA
         var stored = await context.IlluminatedButtonStates.AsNoTracking().SingleAsync(button => button.Name == name, TestContext.Current.CancellationToken);
         Assert.Equal(!pressed, stored.IsPressed);
         Assert.Equal(operatedAt, stored.OperatedAt);
+    }
+
+    [Fact]
+    public async Task CompleteDefinitionsAreReadAndValidatedInOneCommand()
+    {
+        await _data.CreateButtons(true, false, true);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IIlluminatedButtonRepository>();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        using (var counter = new DbCommandCounter(context))
+        {
+            var buttons = await repository.GetAllWithState();
+            Assert.Equal(1, counter.Count);
+            var single = Assert.IsType<SingleIlluminatedButton>(Assert.Single(buttons, button => button.Name == _data.SingleName));
+            var split = Assert.IsType<SplitIlluminatedButton>(Assert.Single(buttons, button => button.Name == _data.SplitName));
+            Assert.True(single.LampState.IsLit);
+            Assert.False(split.LampState.UpperIsLit);
+            Assert.True(split.LampState.LowerIsLit);
+        }
+        using (var counter = new DbCommandCounter(context))
+        {
+            Assert.IsType<SingleIlluminatedButton>(await repository.GetByName(_data.SingleName));
+            Assert.Equal(1, counter.Count);
+        }
+    }
+
+    [Fact]
+    public async Task SyntheticThirtyTwoButtonsStillUseOneReadAndTwoPressCommands()
+    {
+        await _data.CreateButtons(true, true, true);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var repository = scope.ServiceProvider.GetRequiredService<IIlluminatedButtonRepository>();
+        var service = scope.ServiceProvider.GetRequiredService<IIlluminatedButtonService>();
+        var template = await repository.GetByName(_data.SingleName);
+        Assert.NotNull(template);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        const string prefix = "IT_IlluminatedButton_Synthetic_";
+        try
+        {
+            for (var index = 0; index < 32; index++)
+            {
+                var name = prefix + index;
+                var state = new IlluminatedButtonState { Name = name, OperatedAt = GetNow().AddDays(-1) };
+                IlluminatedButton button = index % 2 == 0
+                    ? new SingleIlluminatedButton { Name = name, StationId = template.StationId, State = state, LampState = new() { Name = name, IsLit = true } }
+                    : new SplitIlluminatedButton { Name = name, StationId = template.StationId, State = state, LampState = new() { Name = name, UpperIsLit = true, LowerIsLit = false } };
+                await repository.Create(button);
+            }
+            using (var counter = new DbCommandCounter(context))
+            {
+                var buttons = await repository.GetAllWithState();
+                Assert.Equal(32, buttons.Count(button => button.Name.StartsWith(prefix, StringComparison.Ordinal)));
+                Assert.Equal(1, counter.Count);
+            }
+            foreach (var name in new[] { prefix + "0", prefix + "1" })
+            {
+                using var counter = new DbCommandCounter(context);
+                var result = await service.SetPressed(new() { Name = name, IsPressed = true });
+                Assert.True(result.IsPressed);
+                Assert.Equal(2, counter.Count);
+            }
+        }
+        finally
+        {
+            await transaction.RollbackAsync(cancellationToken);
+        }
+    }
+
+    [Theory]
+    [InlineData("no_child")]
+    [InlineData("both_children")]
+    [InlineData("no_press")]
+    [InlineData("no_single_lamp")]
+    [InlineData("no_split_lamp")]
+    public async Task MalformedDefinitionsCannotDisappearOrBecomeOneTypeDuringRead(string defect)
+    {
+        await _data.CreateButtons(true, true, true);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var repository = scope.ServiceProvider.GetRequiredService<IIlluminatedButtonRepository>();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        // 通常データの準備・清掃はDIリポジトリ。異常形への変更はこのトランザクション内に隔離し必ず戻す。
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        var options = new DbContextOptionsBuilder<IlluminatedButtonDefinitionTables>()
+            .UseNpgsql(context.Database.GetDbConnection()).Options;
+        await using var tables = new IlluminatedButtonDefinitionTables(options);
+        await tables.Database.UseTransactionAsync(transaction.GetDbTransaction(), cancellationToken);
+        var name = defect == "no_split_lamp" ? _data.SplitName : _data.SingleName;
+        try
+        {
+            switch (defect)
+            {
+                case "no_child":
+                    await context.Set<SingleIlluminatedButtonLampState>().Where(row => row.Name == name).ExecuteDeleteAsync(cancellationToken);
+                    await tables.Set<IlluminatedButtonDefinitionTables.SingleDefinitionRow>().Where(row => row.Name == name).ExecuteDeleteAsync(cancellationToken);
+                    break;
+                case "both_children":
+                    tables.Add(new IlluminatedButtonDefinitionTables.SplitDefinitionRow { Name = name });
+                    await tables.SaveChangesAsync(cancellationToken);
+                    context.Add(new SplitIlluminatedButtonLampState { Name = name, UpperIsLit = true, LowerIsLit = true });
+                    await context.SaveChangesAsync(cancellationToken);
+                    break;
+                case "no_press":
+                    await context.IlluminatedButtonStates.Where(row => row.Name == name).ExecuteDeleteAsync(cancellationToken);
+                    break;
+                case "no_single_lamp":
+                    await context.Set<SingleIlluminatedButtonLampState>().Where(row => row.Name == name).ExecuteDeleteAsync(cancellationToken);
+                    break;
+                case "no_split_lamp":
+                    await context.Set<SplitIlluminatedButtonLampState>().Where(row => row.Name == name).ExecuteDeleteAsync(cancellationToken);
+                    break;
+            }
+            Assert.Equal(name, await context.IlluminatedButtons.Where(button => button.Name == name)
+                .Select(button => button.Name).SingleAsync(cancellationToken));
+            using (var counter = new DbCommandCounter(context))
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => repository.GetByName(name));
+                Assert.Equal(1, counter.Count);
+            }
+            using (var counter = new DbCommandCounter(context))
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(repository.GetAllWithState);
+                Assert.Equal(1, counter.Count);
+            }
+            var service = scope.ServiceProvider.GetRequiredService<IInterlockingService>();
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(service.SendData_Interlocking);
+            Assert.Equal("Illuminated button definition or state is incomplete or ambiguous", error.Message);
+        }
+        finally
+        {
+            await transaction.RollbackAsync(cancellationToken);
+        }
     }
 
     [Fact]

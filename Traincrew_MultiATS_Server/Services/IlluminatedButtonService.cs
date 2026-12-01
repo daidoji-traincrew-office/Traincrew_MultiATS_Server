@@ -42,6 +42,7 @@ public class IlluminatedButtonService(IIlluminatedButtonRepository repository, I
     public Task ResetPressedButtonsAsync() => repository.ResetPressedButtonsAsync(dateTimeRepository.GetNow());
 
     /// <summary>連動処理からのみ呼ぶ。灯室を一つだけ更新し、押下状態は保持する。</summary>
+    /// <remarks>このメソッドは連動mutexを取得しない。呼出元でInterlockingServiceのmutexを取得する。</remarks>
     public async Task<IlluminatedButtonData> SetLamp(string name, IlluminatedButtonLamp lamp, bool lit)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);

@@ -9,7 +9,9 @@ public sealed class DbCommandCounter : IObserver<DiagnosticListener>, IObserver<
 {
     private readonly DbContext _context;
     private readonly IDisposable _listeners;
-    private IDisposable? _commands;
+    private readonly object _gate = new();
+    private readonly List<IDisposable> _commands = [];
+    private bool _disposed;
     private int _count;
 
     public DbCommandCounter(DbContext context)
@@ -24,7 +26,13 @@ public sealed class DbCommandCounter : IObserver<DiagnosticListener>, IObserver<
     {
         if (listener.Name == "Microsoft.EntityFrameworkCore")
         {
-            _commands = listener.Subscribe(this, name => name == RelationalEventId.CommandExecuted.Name);
+            lock (_gate)
+            {
+                if (!_disposed)
+                {
+                    _commands.Add(listener.Subscribe(this, name => name == RelationalEventId.CommandExecuted.Name));
+                }
+            }
         }
     }
 
@@ -41,7 +49,15 @@ public sealed class DbCommandCounter : IObserver<DiagnosticListener>, IObserver<
 
     public void Dispose()
     {
-        _commands?.Dispose();
+        lock (_gate)
+        {
+            _disposed = true;
+            foreach (var subscription in _commands)
+            {
+                subscription.Dispose();
+            }
+            _commands.Clear();
+        }
         _listeners.Dispose();
     }
 }
