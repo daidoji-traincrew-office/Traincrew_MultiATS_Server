@@ -57,8 +57,8 @@ public class IlluminatedButtonRepository(ApplicationDbContext context) : IIllumi
 
     private static ButtonDefinition ToDefinition(ButtonSnapshot row)
     {
-        if (row.Single == row.Split || row.State == null
-            || (row.Single && row.SingleLamp == null) || (row.Split && row.SplitLamp == null))
+        if (row.Single == row.Split || row is { State: null }
+            or { Single: true, SingleLamp: null } or { Split: true, SplitLamp: null })
         {
             throw new InvalidOperationException("Illuminated button definition or state is incomplete or ambiguous");
         }

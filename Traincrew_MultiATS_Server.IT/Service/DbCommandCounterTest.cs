@@ -15,13 +15,18 @@ public class DbCommandCounterTest
         using var context = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().Options);
         using var first = new DiagnosticListener("Microsoft.EntityFrameworkCore");
         using var second = new DiagnosticListener("Microsoft.EntityFrameworkCore");
-        using var counter = new DbCommandCounter(context);
         var eventName = RelationalEventId.CommandExecuted.Name;
         Assert.NotNull(eventName);
-        Assert.True(first.IsEnabled(eventName));
-        Assert.True(second.IsEnabled(eventName));
-
-        counter.Dispose();
+        var counter = new DbCommandCounter(context);
+        try
+        {
+            Assert.True(first.IsEnabled(eventName));
+            Assert.True(second.IsEnabled(eventName));
+        }
+        finally
+        {
+            counter.Dispose();
+        }
 
         Assert.False(first.IsEnabled(eventName));
         Assert.False(second.IsEnabled(eventName));
