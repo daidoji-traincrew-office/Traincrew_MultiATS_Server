@@ -162,7 +162,7 @@ AddSignalRでは詳細例外を有効にする設定はなく、EnableDetailedEr
 
 ## 既存設備との状態欠落時の比較
 
-決定原典は[案件正本のPR #8コメント7307568671に基づく決定](https://github.com/TakumiteTudo/hane-fuwa-relay/blob/814305ec9bb2d722b88573d7aac8bb71331e4735/cases/illuminated-buttons.md)。
+状態欠落時の扱いは、既存のてこ・着点ボタンと揃える。
 main `096e72fe4e6be5e817c6b3fc367a9bd0b3a6ac7c` のてこ・着点ボタンのモデル、リポジトリ、サービス、初期化、配信スケジューラーを確認した。これらの既存動作はPRブランチでも変更していない。
 
 `InterlockingMissingStateTest` は既存CIのWebApplicationFixture・実PostgreSQL・アプリDIを使用する。
