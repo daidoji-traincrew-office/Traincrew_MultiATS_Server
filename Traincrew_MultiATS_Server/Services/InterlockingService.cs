@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Traincrew_MultiATS_Server.Common.Models;
 using Traincrew_MultiATS_Server.Models;
 using Traincrew_MultiATS_Server.Repositories.Mutex;
@@ -172,8 +173,28 @@ public class InterlockingService(
     public async Task ResetRaisedButtonsAsync()
     {
         await using var mutex = await mutexRepository.AcquireAsync(nameof(InterlockingService));
-        await destinationButtonService.ResetRaisedButtonsAsync();
-        await illuminatedButtonService.ResetPressedButtonsAsync();
+        System.Exception? destinationError = null;
+        try
+        {
+            await destinationButtonService.ResetRaisedButtonsAsync();
+        }
+        catch (System.Exception error)
+        {
+            destinationError = error;
+        }
+        try
+        {
+            await illuminatedButtonService.ResetPressedButtonsAsync();
+        }
+        catch (System.Exception error) when (destinationError != null)
+        {
+            // 両方の障害を既存スケジューラーのログに残す。
+            throw new AggregateException(destinationError, error);
+        }
+        if (destinationError != null)
+        {
+            ExceptionDispatchInfo.Capture(destinationError).Throw();
+        }
     }
 
     public static InterlockingRetsubanData ToRetsubanData(TtcWindow ttcWindow)

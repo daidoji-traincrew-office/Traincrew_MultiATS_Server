@@ -62,10 +62,24 @@ public class IlluminatedButtonRepository(ApplicationDbContext context) : IIllumi
 
     public async Task<bool> SetPressed(string name, bool pressed, DateTime operatedAt)
     {
-        await ValidateDefinitions(context.IlluminatedButtons.Where(button => button.Name == name));
-        return await context.IlluminatedButtonStates.Where(state => state.Name == name)
+        // 検査と更新を同じSQLで行う。不整合を更新してから応答側の検査で拒否してはいけない。
+        var changed = await context.IlluminatedButtonStates
+            .Where(state => state.Name == name)
+            .Where(state =>
+                (context.Set<SingleIlluminatedButton>().Any(button => button.Name == state.Name)
+                 && !context.Set<SplitIlluminatedButton>().Any(button => button.Name == state.Name)
+                 && context.Set<SingleIlluminatedButtonLampState>().Any(lamp => lamp.Name == state.Name))
+                || (context.Set<SplitIlluminatedButton>().Any(button => button.Name == state.Name)
+                    && !context.Set<SingleIlluminatedButton>().Any(button => button.Name == state.Name)
+                    && context.Set<SplitIlluminatedButtonLampState>().Any(lamp => lamp.Name == state.Name)))
             .ExecuteUpdateAsync(update => update.SetProperty(state => state.IsPressed, pressed)
-                .SetProperty(state => state.OperatedAt, operatedAt)) == 1;
+                .SetProperty(state => state.OperatedAt, operatedAt));
+        if (changed == 0)
+        {
+            // 既存のエラー分類を維持する。不整合は例外、未登録名はfalse。
+            await ValidateDefinitions(context.IlluminatedButtons.Where(button => button.Name == name));
+        }
+        return changed == 1;
     }
 
     public async Task ResetPressedButtonsAsync(DateTime now)

@@ -1,10 +1,19 @@
 namespace Traincrew_MultiATS_Server.Common.Models;
 
 /// <summary>通信上の灯室構成。DBの種別列には使わず、定義の具象型から変換する。</summary>
-public enum IlluminatedButtonKind { Single = 0, Split = 1 }
+public enum IlluminatedButtonKind
+{
+    Single = 0,
+    Split = 1
+}
 
 /// <summary>連動処理から個別指定する灯室。</summary>
-public enum IlluminatedButtonLamp { Single = 0, Upper = 1, Lower = 2 }
+public enum IlluminatedButtonLamp
+{
+    Single = 0,
+    Upper = 1,
+    Lower = 2
+}
 
 /// <summary>押下・解放の要求。ランプ状態はクライアントから受け付けない。</summary>
 public sealed class IlluminatedButtonOperation
