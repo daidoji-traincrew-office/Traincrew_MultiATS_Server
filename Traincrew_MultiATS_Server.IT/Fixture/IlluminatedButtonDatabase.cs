@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Traincrew_MultiATS_Server.Common.Models;
 using Traincrew_MultiATS_Server.Data;
+using Traincrew_MultiATS_Server.Models;
 using Traincrew_MultiATS_Server.Repositories.Datetime;
 using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 using Traincrew_MultiATS_Server.Services;
@@ -72,15 +74,24 @@ public sealed class IlluminatedButtonDatabase : IAsyncLifetime
         return await command.ExecuteScalarAsync(TestContext.Current.CancellationToken);
     }
 
-    public Task ResetButtons() => Execute("""
-        DELETE FROM illuminated_button_state;
-        DELETE FROM illuminated_button;
-        INSERT INTO station (id,name,is_station,is_passenger_station) VALUES ('test','button IT',false,false)
-            ON CONFLICT (id) DO NOTHING;
-        INSERT INTO illuminated_button (name,station_id,kind) VALUES ('single','test','single'), ('split','test','split');
-        INSERT INTO illuminated_button_state (name,kind,is_pressed,is_lit,upper_is_lit,lower_is_lit)
-            VALUES ('single','single',false,false,NULL,NULL), ('split','split',false,NULL,false,false);
-        """);
+    public async Task ResetButtons()
+    {
+        await Execute("""
+            DELETE FROM illuminated_button_state;
+            DELETE FROM illuminated_button;
+            INSERT INTO station (id,name,is_station,is_passenger_station) VALUES ('test','button IT',false,false)
+                ON CONFLICT (id) DO NOTHING;
+            """);
+        // 実マスターは登録しない。着点ボタンの登録処理と同じ初期時刻を明示する。
+        var dateTimeRepository = new DateTimeRepository();
+        await using var context = CreateContext();
+        context.IlluminatedButtons.AddRange(
+            new() { Name = "single", StationId = "test", Kind = IlluminatedButtonKind.Single,
+                State = new SingleIlluminatedButtonState { Name = "single", OperatedAt = dateTimeRepository.GetNow().AddDays(-1) } },
+            new() { Name = "split", StationId = "test", Kind = IlluminatedButtonKind.Split,
+                State = new SplitIlluminatedButtonState { Name = "split", OperatedAt = dateTimeRepository.GetNow().AddDays(-1) } });
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+    }
 
     public async ValueTask DisposeAsync()
     {

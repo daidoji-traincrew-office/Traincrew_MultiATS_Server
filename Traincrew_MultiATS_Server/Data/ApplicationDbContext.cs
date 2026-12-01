@@ -147,7 +147,6 @@ public class ApplicationDbContext : DbContext
             .HasOne(l => l.LeverState)
             .WithOne()
             .HasForeignKey<LeverState>(ls => ls.Id);
-        modelBuilder.HasPostgresEnum<Common.Models.IlluminatedButtonKind>();
         modelBuilder.Entity<IlluminatedButtonState>()
             .HasDiscriminator(state => state.Kind)
             .HasValue<SingleIlluminatedButtonState>(Common.Models.IlluminatedButtonKind.Single)

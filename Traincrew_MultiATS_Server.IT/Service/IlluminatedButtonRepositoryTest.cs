@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using Npgsql;
 using Traincrew_MultiATS_Server.Common.Models;
 using Traincrew_MultiATS_Server.IT.Fixture;
 using Traincrew_MultiATS_Server.Models;
+using Traincrew_MultiATS_Server.Repositories.Datetime;
 using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 
 namespace Traincrew_MultiATS_Server.IT.Service;
@@ -115,18 +117,26 @@ public class IlluminatedButtonRepositoryTest(IlluminatedButtonDatabase database)
     }
 
     [Fact]
-    public async Task EfCanPersistAndReadBothStateTypes()
+    public async Task EfRegistrationPersistsBothStateTypesWithPreviousDayOperationTime()
     {
         await database.ResetButtons();
         await using var context = database.CreateContext();
+        var now = new DateTime(2026, 12, 1, 12, 0, 0);
+        var dateTimeRepository = Mock.Of<IDateTimeRepository>(clock => clock.GetNow() == now);
         context.IlluminatedButtons.AddRange(
             new() { Name = "ef-single", StationId = "test", Kind = IlluminatedButtonKind.Single,
-                State = new SingleIlluminatedButtonState { Name = "ef-single", IsLit = true } },
+                State = new SingleIlluminatedButtonState { Name = "ef-single", IsLit = true, OperatedAt = dateTimeRepository.GetNow().AddDays(-1) } },
             new() { Name = "ef-split", StationId = "test", Kind = IlluminatedButtonKind.Split,
-                State = new SplitIlluminatedButtonState { Name = "ef-split", IsPressed = true, LowerIsLit = true } });
+                State = new SplitIlluminatedButtonState { Name = "ef-split", LowerIsLit = true, OperatedAt = dateTimeRepository.GetNow().AddDays(-1) } });
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         var repository = new IlluminatedButtonRepository(context);
-        Assert.True(Assert.IsType<SingleIlluminatedButtonState>((await repository.GetByName("ef-single"))!.State).IsLit);
-        Assert.True(Assert.IsType<SplitIlluminatedButtonState>((await repository.GetByName("ef-split"))!.State).LowerIsLit);
+        var single = Assert.IsType<SingleIlluminatedButtonState>((await repository.GetByName("ef-single"))!.State);
+        var split = Assert.IsType<SplitIlluminatedButtonState>((await repository.GetByName("ef-split"))!.State);
+        Assert.True(single.IsLit);
+        Assert.True(split.LowerIsLit);
+        Assert.False(single.IsPressed);
+        Assert.False(split.IsPressed);
+        Assert.Equal(now.AddDays(-1), single.OperatedAt);
+        Assert.Equal(now.AddDays(-1), split.OperatedAt);
     }
 }

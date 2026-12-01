@@ -718,7 +718,7 @@ CREATE TABLE illuminated_button_state
     is_lit       BOOLEAN,
     upper_is_lit BOOLEAN,
     lower_is_lit BOOLEAN,
-    operated_at  TIMESTAMP NOT NULL DEFAULT '-infinity', -- 最終操作時刻。既存押下は次周期で復帰対象にする
+    operated_at  TIMESTAMP NOT NULL, -- 最終操作時刻。登録時は現在時刻の1日前を設定する
     FOREIGN KEY (name, kind) REFERENCES illuminated_button (name, kind),
     CONSTRAINT illuminated_button_state_lamps_check CHECK (
         (kind = 'single' AND is_lit IS NOT NULL AND upper_is_lit IS NULL AND lower_is_lit IS NULL)

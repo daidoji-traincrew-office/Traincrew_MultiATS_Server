@@ -35,8 +35,9 @@ C#の状態は `SingleIlluminatedButtonState` / `SplitIlluminatedButtonState` �
 未定義の灯enumは読取前、設備に存在しない灯室は読取後・UPDATE前に拒否する。
 DBのCHECK制約は、サービスを経由しない書込みに対する整合性も保つ。
 
-`20261201070000_split_illuminated_button_state.sql` は既存migrationを変更せず、旧テーブルの押下・点灯値を状態テーブルへコピーしてから旧列を削除する。
-適用はアプリケーション更新と調整し、旧バージョンからの書込みがない状態で行う。このPRでは運用DBへの適用はしない。
+`20261201060000_add_illuminated_button.sql` 1本で最終形のenum・設備定義・状態テーブルを作成する。
+mainには対象テーブルがまだ存在しないため、このPR内の中間スキーマ向け移行は持たない。mainの既存migration履歴は変更しない。
+このPRでは運用DBへの適用はしない。
 新規設備の採用時には、定義と種類に対応する状態を同じトランザクションで作成する必要がある。
 ワイヤ上の `IlluminatedButtonKind` は従来どおり数値、DTOのnullable灯室とHub契約も変更しない。
 
@@ -53,7 +54,7 @@ dotnet test Traincrew_MultiATS_Server.IT --filter FullyQualifiedName~Illuminated
 ```
 
 単灯2状態・分割4組合せの押下独立性、灯操作の型検証、列単位更新、DB enum・CHECK・外部キー、
-EFでの両状態型の保存／取得、状態を持つ旧schemaの前進移行と新規schemaとの一致、実Hubの押下／解放を検証する。
+EF登録時の両状態型と初期時刻の保存／取得、新規DBへの全migration適用とschema.sqlの列・型・null許容・デフォルトの一致、実Hubの押下／解放を検証する。
 旧着点ボタンの契約は既存UTで維持を確認する。実信号盤との認証接続・実設備・SVG表示は引き続き対象外。
 
 ## 押下の自動復帰
@@ -72,9 +73,10 @@ EFでの両状態型の保存／取得、状態を持つ旧schemaの前進移行
 厳密な1秒以内の保証はなく、scheduler停止中は復帰しない。周期内で先行する着点処理が失敗した場合も、
 スケジューラーの既存エラー処理でログを出し、次周期に再試行する。
 
-`20261201080000_add_illuminated_button_operated_at.sql` は時刻列を追加する。
-移行前の操作時刻は不明なため `-infinity` とし、残った押下は次の復帰処理で解放する。灯は保持する。
-採用時は新migration適用とアプリ切替を調整し、復帰schedulerが起動する構成で利用する。
+`operated_at` は既存設備と同じデフォルトなしの `TIMESTAMP NOT NULL`。
+登録時は `DbRendoTableInitializer` の着点ボタンと同じく、状態の `OperatedAt = dateTimeRepository.GetNow().AddDays(-1)` を明示する。
+実設備の登録経路はまだ追加しない。今回のEF登録試験とテスト設備の作成経路でこの初期値を設定・検証する。
+採用時はmigration適用とアプリ切替を調整し、復帰schedulerが起動する構成で利用する。
 
 追加ITでは実SignalR Hub・実InterlockingService・実DestinationButtonScheduler・PostgreSQLを接続し、
 単灯2状態／分割4組合せで解放を送らない切断、再接続後の押下・明示解放・再押下・期限更新を検証する。
