@@ -53,7 +53,9 @@ public class InterlockingButtonResetTest
             Assert.Null(error);
         }
         // 例外時も同じmutexを解放し、次周期と操作を妨げない。
-        await using var acquired = await mutex.AcquireAsync(nameof(InterlockingService)).WaitAsync(TimeSpan.FromSeconds(1));
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var acquired = await mutex.AcquireAsync(nameof(InterlockingService), cancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(1), cancellationToken);
         destination.VerifyAll();
         illuminated.VerifyAll();
     }
