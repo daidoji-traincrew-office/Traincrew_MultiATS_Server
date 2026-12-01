@@ -147,15 +147,19 @@ public class ApplicationDbContext : DbContext
             .HasOne(l => l.LeverState)
             .WithOne()
             .HasForeignKey<LeverState>(ls => ls.Id);
-        modelBuilder.Entity<IlluminatedButtonState>()
-            .HasDiscriminator(state => state.Kind)
-            .HasValue<SingleIlluminatedButtonState>(Common.Models.IlluminatedButtonKind.Single)
-            .HasValue<SplitIlluminatedButtonState>(Common.Models.IlluminatedButtonKind.Split);
+        modelBuilder.Entity<IlluminatedButton>().UseTptMappingStrategy();
         modelBuilder.Entity<IlluminatedButton>()
             .HasOne(button => button.State)
             .WithOne()
-            .HasForeignKey<IlluminatedButtonState>(state => new { state.Name, state.Kind })
-            .HasPrincipalKey<IlluminatedButton>(button => new { button.Name, button.Kind });
+            .HasForeignKey<IlluminatedButtonState>(state => state.Name);
+        modelBuilder.Entity<SingleIlluminatedButton>()
+            .HasOne(button => button.LampState)
+            .WithOne()
+            .HasForeignKey<SingleIlluminatedButtonLampState>(state => state.Name);
+        modelBuilder.Entity<SplitIlluminatedButton>()
+            .HasOne(button => button.LampState)
+            .WithOne()
+            .HasForeignKey<SplitIlluminatedButtonLampState>(state => state.Name);
         modelBuilder.Entity<IlluminatedButton>()
             .HasOne<Station>()
             .WithMany()

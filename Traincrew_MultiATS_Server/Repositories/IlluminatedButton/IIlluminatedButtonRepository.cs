@@ -9,7 +9,7 @@ public interface IIlluminatedButtonRepository
     Task<Models.IlluminatedButton?> GetByName(string name);
     Task<bool> SetPressed(string name, bool pressed, DateTime operatedAt);
     Task ResetPressedButtonsAsync(DateTime now);
-    Task<bool> SetSingleLamp(SingleIlluminatedButtonState state, bool lit);
-    Task<bool> SetUpperLamp(SplitIlluminatedButtonState state, bool lit);
-    Task<bool> SetLowerLamp(SplitIlluminatedButtonState state, bool lit);
+    Task<bool> SetSingleLamp(SingleIlluminatedButtonLampState state, bool lit);
+    Task<bool> SetUpperLamp(SplitIlluminatedButtonLampState state, bool lit);
+    Task<bool> SetLowerLamp(SplitIlluminatedButtonLampState state, bool lit);
 }

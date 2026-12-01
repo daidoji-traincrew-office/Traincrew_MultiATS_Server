@@ -1,6 +1,6 @@
 namespace Traincrew_MultiATS_Server.Common.Models;
 
-/// <summary>角型点灯式ボタンの灯室構成。既存着点ボタンとは別の設備。</summary>
+/// <summary>通信上の灯室構成。DBの種別列には使わず、定義の具象型から変換する。</summary>
 public enum IlluminatedButtonKind { Single = 0, Split = 1 }
 
 /// <summary>連動処理から個別指定する灯室。</summary>

@@ -50,12 +50,12 @@ public class IlluminatedButtonService(IIlluminatedButtonRepository repository, I
             throw new ArgumentOutOfRangeException(nameof(lamp));
         }
         var button = await repository.GetByName(name) ?? throw new ArgumentException("Invalid illuminated button name", nameof(name));
-        // 名前の解決後、状態の型を確認してから対応するUPDATEだけを呼び出す。
-        var changed = (button.State, lamp) switch
+        // 名前の解決後、定義の型を確認してから対応するUPDATEだけを呼び出す。
+        var changed = (button, lamp) switch
         {
-            (SingleIlluminatedButtonState state, IlluminatedButtonLamp.Single) => await repository.SetSingleLamp(state, lit),
-            (SplitIlluminatedButtonState state, IlluminatedButtonLamp.Upper) => await repository.SetUpperLamp(state, lit),
-            (SplitIlluminatedButtonState state, IlluminatedButtonLamp.Lower) => await repository.SetLowerLamp(state, lit),
+            (SingleIlluminatedButton single, IlluminatedButtonLamp.Single) => await repository.SetSingleLamp(single.LampState, lit),
+            (SplitIlluminatedButton split, IlluminatedButtonLamp.Upper) => await repository.SetUpperLamp(split.LampState, lit),
+            (SplitIlluminatedButton split, IlluminatedButtonLamp.Lower) => await repository.SetLowerLamp(split.LampState, lit),
             _ => throw new ArgumentException("Lamp does not belong to this illuminated button kind", nameof(lamp))
         };
         if (!changed)
@@ -68,10 +68,15 @@ public class IlluminatedButtonService(IIlluminatedButtonRepository repository, I
     private static IlluminatedButtonData ToData(IlluminatedButton button) => new()
     {
         Name = button.Name,
-        Kind = button.Kind,
+        Kind = button switch
+        {
+            SingleIlluminatedButton => IlluminatedButtonKind.Single,
+            SplitIlluminatedButton => IlluminatedButtonKind.Split,
+            _ => throw new InvalidOperationException("Unknown illuminated button type")
+        },
         IsPressed = button.State.IsPressed,
-        IsLit = (button.State as SingleIlluminatedButtonState)?.IsLit,
-        UpperIsLit = (button.State as SplitIlluminatedButtonState)?.UpperIsLit,
-        LowerIsLit = (button.State as SplitIlluminatedButtonState)?.LowerIsLit
+        IsLit = (button as SingleIlluminatedButton)?.LampState.IsLit,
+        UpperIsLit = (button as SplitIlluminatedButton)?.LampState.UpperIsLit,
+        LowerIsLit = (button as SplitIlluminatedButton)?.LampState.LowerIsLit
     };
 }

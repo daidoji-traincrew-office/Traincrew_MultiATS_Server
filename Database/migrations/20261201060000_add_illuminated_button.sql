@@ -1,27 +1,38 @@
--- 角型点灯式ボタンの設備定義。実設備はマスター整備時に登録する。
-CREATE TYPE illuminated_button_kind AS ENUM ('single', 'split');
+-- 角型点灯式ボタンの共通定義。実設備はマスター整備時に登録する。
 CREATE TABLE illuminated_button
 (
     name       TEXT PRIMARY KEY,
-    station_id TEXT NOT NULL REFERENCES station (id),
-    kind       illuminated_button_kind NOT NULL,
-    UNIQUE (name, kind)
+    station_id TEXT NOT NULL REFERENCES station (id)
 );
 CREATE INDEX illuminated_button_station_id_idx ON illuminated_button (station_id);
 
--- 動作中の状態。kindは状態型の識別子で、設備定義の種類と一致させる。
+-- 定義はTPT。各nameはマスター側でいずれか一方の子だけを持つ。
+CREATE TABLE single_illuminated_button
+(
+    name TEXT PRIMARY KEY REFERENCES illuminated_button (name)
+);
+CREATE TABLE split_illuminated_button
+(
+    name TEXT PRIMARY KEY REFERENCES illuminated_button (name)
+);
+
+-- 全種類共通の押下状態。押下・解放・自動復帰はこのテーブルだけを更新する。
 CREATE TABLE illuminated_button_state
 (
-    name         TEXT PRIMARY KEY,
-    kind         illuminated_button_kind NOT NULL,
-    is_pressed   BOOLEAN NOT NULL DEFAULT false,
-    is_lit       BOOLEAN,
-    upper_is_lit BOOLEAN,
-    lower_is_lit BOOLEAN,
-    operated_at  TIMESTAMP NOT NULL, -- 最終操作時刻。登録時は現在時刻の1日前を設定する
-    FOREIGN KEY (name, kind) REFERENCES illuminated_button (name, kind),
-    CONSTRAINT illuminated_button_state_lamps_check CHECK (
-        (kind = 'single' AND is_lit IS NOT NULL AND upper_is_lit IS NULL AND lower_is_lit IS NULL)
-        OR (kind = 'split' AND is_lit IS NULL AND upper_is_lit IS NOT NULL AND lower_is_lit IS NOT NULL)
-    )
+    name        TEXT PRIMARY KEY REFERENCES illuminated_button (name),
+    is_pressed  BOOLEAN NOT NULL DEFAULT false,
+    operated_at TIMESTAMP NOT NULL -- 登録時は現在時刻の1日前を設定する
+);
+
+-- 灯状態は継承せず、対応する種類の定義とnameで1対1にする。
+CREATE TABLE single_illuminated_button_lamp_state
+(
+    name   TEXT PRIMARY KEY REFERENCES single_illuminated_button (name),
+    is_lit BOOLEAN NOT NULL
+);
+CREATE TABLE split_illuminated_button_lamp_state
+(
+    name         TEXT PRIMARY KEY REFERENCES split_illuminated_button (name),
+    upper_is_lit BOOLEAN NOT NULL,
+    lower_is_lit BOOLEAN NOT NULL
 );

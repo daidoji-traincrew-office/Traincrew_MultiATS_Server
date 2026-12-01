@@ -33,9 +33,8 @@ public class IlluminatedButtonRepositoryTest(IlluminatedButtonDatabase database)
             Assert.Null(result.IsLit);
         }
         var button = await new IlluminatedButtonRepository(context).GetByName("split");
-        Assert.IsType<SplitIlluminatedButtonState>(button!.State);
-        Assert.Equal(IlluminatedButtonKind.Split, button.Kind);
-        Assert.Equal("split", await database.Scalar("SELECT kind::text FROM illuminated_button WHERE name='split'"));
+        Assert.IsType<SplitIlluminatedButton>(button);
+        Assert.Equal(1L, await database.Scalar("SELECT count(*) FROM split_illuminated_button WHERE name='split'"));
     }
 
     [Theory]
@@ -55,10 +54,10 @@ public class IlluminatedButtonRepositoryTest(IlluminatedButtonDatabase database)
             Assert.Null(result.UpperIsLit);
             Assert.Null(result.LowerIsLit);
         }
-        Assert.Equal(3L, await database.Scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='illuminated_button'"));
+        Assert.Equal(2L, await database.Scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='illuminated_button'"));
         var button = await new IlluminatedButtonRepository(context).GetByName("single");
-        Assert.IsType<SingleIlluminatedButtonState>(button!.State);
-        Assert.Equal("test", button.StationId);
+        Assert.IsType<SingleIlluminatedButton>(button);
+        Assert.Equal("test", button!.StationId);
     }
 
     [Fact]
@@ -81,15 +80,54 @@ public class IlluminatedButtonRepositoryTest(IlluminatedButtonDatabase database)
     }
 
     [Theory]
-    [InlineData("UPDATE illuminated_button SET kind='invalid' WHERE name='single'", PostgresErrorCodes.InvalidTextRepresentation)]
-    [InlineData("UPDATE illuminated_button_state SET kind='split',is_lit=NULL,upper_is_lit=false,lower_is_lit=false WHERE name='single'", PostgresErrorCodes.ForeignKeyViolation)]
-    [InlineData("UPDATE illuminated_button_state SET upper_is_lit=true WHERE name='single'", PostgresErrorCodes.CheckViolation)]
-    [InlineData("UPDATE illuminated_button_state SET lower_is_lit=NULL WHERE name='split'", PostgresErrorCodes.CheckViolation)]
-    public async Task DatabaseRejectsInvalidKindsShapesAndDefinitionStateMismatch(string sql, string sqlState)
+    [InlineData("INSERT INTO single_illuminated_button (name) VALUES ('missing')", PostgresErrorCodes.ForeignKeyViolation)]
+    [InlineData("INSERT INTO split_illuminated_button_lamp_state (name,upper_is_lit,lower_is_lit) VALUES ('single',false,false)", PostgresErrorCodes.ForeignKeyViolation)]
+    [InlineData("INSERT INTO single_illuminated_button_lamp_state (name,is_lit) VALUES ('split',false)", PostgresErrorCodes.ForeignKeyViolation)]
+    [InlineData("UPDATE single_illuminated_button_lamp_state SET is_lit=NULL WHERE name='single'", PostgresErrorCodes.NotNullViolation)]
+    [InlineData("UPDATE split_illuminated_button_lamp_state SET lower_is_lit=NULL WHERE name='split'", PostgresErrorCodes.NotNullViolation)]
+    [InlineData("INSERT INTO illuminated_button (name,station_id) VALUES ('single','test')", PostgresErrorCodes.UniqueViolation)]
+    public async Task DatabaseRejectsMissingParentsWrongLampTypesNullLampsAndDuplicateNames(string sql, string sqlState)
     {
         await database.ResetButtons();
         var error = await Assert.ThrowsAsync<PostgresException>(() => database.Execute(sql));
         Assert.Equal(sqlState, error.SqlState);
+    }
+
+    [Theory]
+    [InlineData("DELETE FROM single_illuminated_button_lamp_state WHERE name='single'")]
+    [InlineData("DELETE FROM illuminated_button_state WHERE name='single'")]
+    [InlineData("DELETE FROM single_illuminated_button_lamp_state WHERE name='single'; DELETE FROM single_illuminated_button WHERE name='single'")]
+    [InlineData("INSERT INTO split_illuminated_button VALUES ('single'); INSERT INTO split_illuminated_button_lamp_state VALUES ('single',true,false)")]
+    public async Task IncompleteOrAmbiguousMasterIsRejectedBeforePressOrLampUpdate(string sql)
+    {
+        await database.ResetButtons();
+        await database.Execute(sql);
+        await using var context = database.CreateContext();
+        var service = database.CreateService(context);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetState("single"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetAllButtonData());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetPressed(new() { Name = "single", IsPressed = true }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetLamp("single", IlluminatedButtonLamp.Single, true));
+        Assert.Equal(0L, await database.Scalar("SELECT count(*) FROM illuminated_button_state WHERE is_pressed"));
+        Assert.Equal(0L, await database.Scalar("SELECT count(*) FROM single_illuminated_button_lamp_state WHERE is_lit"));
+    }
+
+    [Fact]
+    public async Task ResetStillReleasesCommonPressWhenMasterIsAmbiguousWithoutChangingLamps()
+    {
+        await database.ResetButtons();
+        await database.Execute("""
+            INSERT INTO split_illuminated_button VALUES ('single');
+            INSERT INTO split_illuminated_button_lamp_state VALUES ('single',true,false);
+            UPDATE single_illuminated_button_lamp_state SET is_lit=true WHERE name='single';
+            UPDATE illuminated_button_state SET is_pressed=true,operated_at='2026-12-01 12:00:00' WHERE name='single';
+            """);
+        await using var context = database.CreateContext();
+        await new IlluminatedButtonRepository(context).ResetPressedButtonsAsync(new(2026, 12, 1, 12, 0, 2));
+        Assert.Equal(false, await database.Scalar("SELECT is_pressed FROM illuminated_button_state WHERE name='single'"));
+        Assert.Equal(true, await database.Scalar("SELECT is_lit FROM single_illuminated_button_lamp_state WHERE name='single'"));
+        Assert.Equal(true, await database.Scalar("SELECT upper_is_lit FROM split_illuminated_button_lamp_state WHERE name='single'"));
+        Assert.Equal(false, await database.Scalar("SELECT lower_is_lit FROM split_illuminated_button_lamp_state WHERE name='single'"));
     }
 
     [Fact]
@@ -124,19 +162,21 @@ public class IlluminatedButtonRepositoryTest(IlluminatedButtonDatabase database)
         var now = new DateTime(2026, 12, 1, 12, 0, 0);
         var dateTimeRepository = Mock.Of<IDateTimeRepository>(clock => clock.GetNow() == now);
         context.IlluminatedButtons.AddRange(
-            new() { Name = "ef-single", StationId = "test", Kind = IlluminatedButtonKind.Single,
-                State = new SingleIlluminatedButtonState { Name = "ef-single", IsLit = true, OperatedAt = dateTimeRepository.GetNow().AddDays(-1) } },
-            new() { Name = "ef-split", StationId = "test", Kind = IlluminatedButtonKind.Split,
-                State = new SplitIlluminatedButtonState { Name = "ef-split", LowerIsLit = true, OperatedAt = dateTimeRepository.GetNow().AddDays(-1) } });
+            new SingleIlluminatedButton { Name = "ef-single", StationId = "test",
+                State = new() { Name = "ef-single", OperatedAt = dateTimeRepository.GetNow().AddDays(-1) },
+                LampState = new() { Name = "ef-single", IsLit = true } },
+            new SplitIlluminatedButton { Name = "ef-split", StationId = "test",
+                State = new() { Name = "ef-split", OperatedAt = dateTimeRepository.GetNow().AddDays(-1) },
+                LampState = new() { Name = "ef-split", LowerIsLit = true } });
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         var repository = new IlluminatedButtonRepository(context);
-        var single = Assert.IsType<SingleIlluminatedButtonState>((await repository.GetByName("ef-single"))!.State);
-        var split = Assert.IsType<SplitIlluminatedButtonState>((await repository.GetByName("ef-split"))!.State);
-        Assert.True(single.IsLit);
-        Assert.True(split.LowerIsLit);
-        Assert.False(single.IsPressed);
-        Assert.False(split.IsPressed);
-        Assert.Equal(now.AddDays(-1), single.OperatedAt);
-        Assert.Equal(now.AddDays(-1), split.OperatedAt);
+        var single = Assert.IsType<SingleIlluminatedButton>(await repository.GetByName("ef-single"));
+        var split = Assert.IsType<SplitIlluminatedButton>(await repository.GetByName("ef-split"));
+        Assert.True(single.LampState.IsLit);
+        Assert.True(split.LampState.LowerIsLit);
+        Assert.False(single.State.IsPressed);
+        Assert.False(split.State.IsPressed);
+        Assert.Equal(now.AddDays(-1), single.State.OperatedAt);
+        Assert.Equal(now.AddDays(-1), split.State.OperatedAt);
     }
 }

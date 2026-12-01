@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
-using Traincrew_MultiATS_Server.Common.Models;
 using Traincrew_MultiATS_Server.Data;
 using Traincrew_MultiATS_Server.Models;
 using Traincrew_MultiATS_Server.Repositories.Datetime;
@@ -77,7 +76,11 @@ public sealed class IlluminatedButtonDatabase : IAsyncLifetime
     public async Task ResetButtons()
     {
         await Execute("""
+            DELETE FROM single_illuminated_button_lamp_state;
+            DELETE FROM split_illuminated_button_lamp_state;
             DELETE FROM illuminated_button_state;
+            DELETE FROM single_illuminated_button;
+            DELETE FROM split_illuminated_button;
             DELETE FROM illuminated_button;
             INSERT INTO station (id,name,is_station,is_passenger_station) VALUES ('test','button IT',false,false)
                 ON CONFLICT (id) DO NOTHING;
@@ -86,10 +89,12 @@ public sealed class IlluminatedButtonDatabase : IAsyncLifetime
         var dateTimeRepository = new DateTimeRepository();
         await using var context = CreateContext();
         context.IlluminatedButtons.AddRange(
-            new() { Name = "single", StationId = "test", Kind = IlluminatedButtonKind.Single,
-                State = new SingleIlluminatedButtonState { Name = "single", OperatedAt = dateTimeRepository.GetNow().AddDays(-1) } },
-            new() { Name = "split", StationId = "test", Kind = IlluminatedButtonKind.Split,
-                State = new SplitIlluminatedButtonState { Name = "split", OperatedAt = dateTimeRepository.GetNow().AddDays(-1) } });
+            new SingleIlluminatedButton { Name = "single", StationId = "test",
+                State = new() { Name = "single", OperatedAt = dateTimeRepository.GetNow().AddDays(-1) },
+                LampState = new() { Name = "single" } },
+            new SplitIlluminatedButton { Name = "split", StationId = "test",
+                State = new() { Name = "split", OperatedAt = dateTimeRepository.GetNow().AddDays(-1) },
+                LampState = new() { Name = "split" } });
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 

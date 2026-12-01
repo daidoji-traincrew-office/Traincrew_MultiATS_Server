@@ -28,18 +28,27 @@ UPDATEと再読取は一つの原子的操作ではなく、その間に別プ�
 
 ## 設備定義と状態
 
-`illuminated_button` は名前・駅・種類だけを持つ設備定義、`illuminated_button_state` は押下と灯室の可変状態である。
-DBの種類は `illuminated_button_kind` enum (`single` / `split`) とし、複合外部キーで設備定義と状態の種類を一致させる。
-C#の状態は `SingleIlluminatedButtonState` / `SplitIlluminatedButtonState` に分け、前者は `IsLit`、後者は `UpperIsLit` / `LowerIsLit` だけを公開する。
-リポジトリの灯操作も型別で、名前から操作するサービスは状態型を確認してからUPDATEを呼ぶ。
-未定義の灯enumは読取前、設備に存在しない灯室は読取後・UPDATE前に拒否する。
-DBのCHECK制約は、サービスを経由しない書込みに対する整合性も保つ。
+`IlluminatedButton` は抽象基底で、`SingleIlluminatedButton` / `SplitIlluminatedButton` をTPTで保存する。
+共通定義 `illuminated_button` は名前・駅、子定義 `single_illuminated_button` / `split_illuminated_button` は名前を持つ。
+共通の `IlluminatedButtonState` (`illuminated_button_state`) は押下と最終操作時刻だけを持つ。
+`SingleIlluminatedButtonLampState` (`single_illuminated_button_lamp_state`) は `IsLit`、
+`SplitIlluminatedButtonLampState` (`split_illuminated_button_lamp_state`) は `UpperIsLit` / `LowerIsLit` を持つ。
+状態3クラスは継承しない。各状態は対応する定義とNameの主キー・外部キーで1対1に対応し、灯はすべてNOT NULL。
+DBのkind列・enum・複合FK・種別CHECKは使わない。ワイヤ互換のためDTOの `IlluminatedButtonKind` 数値enumだけは保持し、定義のC#型から変換する。
 
-`20261201060000_add_illuminated_button.sql` 1本で最終形のenum・設備定義・状態テーブルを作成する。
+リポジトリの灯操作は種類別の灯状態型を受け取る。サービスは定義型を確認してから対応するUPDATEを呼び、
+未定義の灯enumは読取前、設備に存在しない灯室は読取後・UPDATE前に拒否する。
+親のない子・違う種類の定義に対する灯状態・nullの灯・同じテーブル内の重複名はDB制約で拒否する。
+**同名が単灯と分割の両子を持たないこと、および定義に対応する状態の存在はマスター側の責務**とする。
+読み取り時は子定義がちょうど1種類で、共通押下状態と対応する灯状態が揃っているかを確認する。
+不足や重複があれば `InvalidOperationException` とし、一覧・個別参照・押下・灯操作を拒否する。
+共通押下状態の自動復帰はこの整合性検査に依存せず継続し、灯テーブルには触れない。
+検査と操作は一つのトランザクションではないため、稼働中のマスター書換えとの競合まで保証しない。
+登録・変更は定義、子定義、押下状態、対応する灯状態を同一トランザクションで扱い、動作中の構成変更は別途設計する。
+
+`20261201060000_add_illuminated_button.sql` 1本で最終形の6テーブルを作成する。
 mainには対象テーブルがまだ存在しないため、このPR内の中間スキーマ向け移行は持たない。mainの既存migration履歴は変更しない。
-このPRでは運用DBへの適用はしない。
-新規設備の採用時には、定義と種類に対応する状態を同じトランザクションで作成する必要がある。
-ワイヤ上の `IlluminatedButtonKind` は従来どおり数値、DTOのnullable灯室とHub契約も変更しない。
+このPRでは運用DBへの適用はしない。通信DTOのnullable灯室とHub契約も変更しない。
 
 ## 検証
 
@@ -53,7 +62,8 @@ dotnet test Traincrew_MultiATS_Server.UT
 dotnet test Traincrew_MultiATS_Server.IT --filter FullyQualifiedName~IlluminatedButton
 ```
 
-単灯2状態・分割4組合せの押下独立性、灯操作の型検証、列単位更新、DB enum・CHECK・外部キー、
+単灯2状態・分割4組合せの押下独立性、灯操作の型検証、列単位更新、主キー・外部キー・NOT NULL、
+親子・灯状態の対応、子定義の重複／欠落・状態欠落時の拒否、
 EF登録時の両状態型と初期時刻の保存／取得、新規DBへの全migration適用とschema.sqlの列・型・null許容・デフォルトの一致、実Hubの押下／解放を検証する。
 旧着点ボタンの契約は既存UTで維持を確認する。実信号盤との認証接続・実設備・SVG表示は引き続き対象外。
 

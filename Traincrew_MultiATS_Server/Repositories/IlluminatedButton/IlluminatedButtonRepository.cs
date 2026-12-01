@@ -7,17 +7,49 @@ namespace Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 /// <summary>可変状態の対象列だけを更新し、別プロセスの更新を上書きしない。</summary>
 public class IlluminatedButtonRepository(ApplicationDbContext context) : IIlluminatedButtonRepository
 {
-    public Task<List<Models.IlluminatedButton>> GetAllWithState() =>
-        context.IlluminatedButtons.AsNoTracking().Include(button => button.State).ToListAsync();
+    private IQueryable<Models.IlluminatedButton> WithState() => context.IlluminatedButtons.AsNoTracking()
+        .Include(button => button.State)
+        .Include(button => ((SingleIlluminatedButton)button).LampState)
+        .Include(button => ((SplitIlluminatedButton)button).LampState);
 
-    public Task<Models.IlluminatedButton?> GetByName(string name) =>
-        context.IlluminatedButtons.AsNoTracking().Include(button => button.State)
-            .SingleOrDefaultAsync(button => button.Name == name);
+    public async Task<List<Models.IlluminatedButton>> GetAllWithState()
+    {
+        await ValidateDefinitions(context.IlluminatedButtons);
+        return await WithState().ToListAsync();
+    }
 
-    public async Task<bool> SetPressed(string name, bool pressed, DateTime operatedAt) =>
-        await context.IlluminatedButtonStates.Where(state => state.Name == name)
+    public async Task<Models.IlluminatedButton?> GetByName(string name)
+    {
+        await ValidateDefinitions(context.IlluminatedButtons.Where(button => button.Name == name));
+        return await WithState().SingleOrDefaultAsync(button => button.Name == name);
+    }
+
+    // TPTの兄弟テーブルの排他と従属状態の存在はマスター側の責務。
+    // 不正なマスターを一方の型として黙って実体化せず、参照・操作を拒否する。
+    private async Task ValidateDefinitions(IQueryable<Models.IlluminatedButton> buttons)
+    {
+        var invalid = await buttons.Select(button => new
+        {
+            Single = context.Set<SingleIlluminatedButton>().Any(single => single.Name == button.Name),
+            Split = context.Set<SplitIlluminatedButton>().Any(split => split.Name == button.Name),
+            Press = context.IlluminatedButtonStates.Any(state => state.Name == button.Name),
+            SingleLamp = context.Set<SingleIlluminatedButtonLampState>().Any(state => state.Name == button.Name),
+            SplitLamp = context.Set<SplitIlluminatedButtonLampState>().Any(state => state.Name == button.Name)
+        }).AnyAsync(button => button.Single == button.Split || !button.Press
+            || (button.Single && !button.SingleLamp) || (button.Split && !button.SplitLamp));
+        if (invalid)
+        {
+            throw new InvalidOperationException("Illuminated button definition or state is incomplete or ambiguous");
+        }
+    }
+
+    public async Task<bool> SetPressed(string name, bool pressed, DateTime operatedAt)
+    {
+        await ValidateDefinitions(context.IlluminatedButtons.Where(button => button.Name == name));
+        return await context.IlluminatedButtonStates.Where(state => state.Name == name)
             .ExecuteUpdateAsync(update => update.SetProperty(state => state.IsPressed, pressed)
                 .SetProperty(state => state.OperatedAt, operatedAt)) == 1;
+    }
 
     public async Task ResetPressedButtonsAsync(DateTime now)
     {
@@ -28,18 +60,18 @@ public class IlluminatedButtonRepository(ApplicationDbContext context) : IIllumi
                 .SetProperty(state => state.OperatedAt, now));
     }
 
-    public async Task<bool> SetSingleLamp(SingleIlluminatedButtonState state, bool lit) =>
-        await context.IlluminatedButtonStates.OfType<SingleIlluminatedButtonState>()
+    public async Task<bool> SetSingleLamp(SingleIlluminatedButtonLampState state, bool lit) =>
+        await context.Set<SingleIlluminatedButtonLampState>()
             .Where(current => current.Name == state.Name)
             .ExecuteUpdateAsync(update => update.SetProperty(current => current.IsLit, lit)) == 1;
 
-    public async Task<bool> SetUpperLamp(SplitIlluminatedButtonState state, bool lit) =>
-        await context.IlluminatedButtonStates.OfType<SplitIlluminatedButtonState>()
+    public async Task<bool> SetUpperLamp(SplitIlluminatedButtonLampState state, bool lit) =>
+        await context.Set<SplitIlluminatedButtonLampState>()
             .Where(current => current.Name == state.Name)
             .ExecuteUpdateAsync(update => update.SetProperty(current => current.UpperIsLit, lit)) == 1;
 
-    public async Task<bool> SetLowerLamp(SplitIlluminatedButtonState state, bool lit) =>
-        await context.IlluminatedButtonStates.OfType<SplitIlluminatedButtonState>()
+    public async Task<bool> SetLowerLamp(SplitIlluminatedButtonLampState state, bool lit) =>
+        await context.Set<SplitIlluminatedButtonLampState>()
             .Where(current => current.Name == state.Name)
             .ExecuteUpdateAsync(update => update.SetProperty(current => current.LowerIsLit, lit)) == 1;
 }
