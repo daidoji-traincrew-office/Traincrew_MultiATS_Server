@@ -19,6 +19,7 @@ public interface IInterlockingService
     Task<InterlockingLeverData> SetPhysicalLeverData(InterlockingLeverData leverData);
     Task<InterlockingKeyLeverData> SetPhysicalKeyLeverData(InterlockingKeyLeverData keyLeverData, ulong? memberId);
     Task<DestinationButtonData> SetDestinationButtonState(DestinationButtonData buttonData);
+    Task<IlluminatedButtonData> SetIlluminatedButtonState(IlluminatedButtonOperation operation);
     Task ResetRaisedButtonsAsync();
 }
 
@@ -27,6 +28,7 @@ public class InterlockingService(
     IStationRepository stationRepository,
     ILeverService leverService,
     IDestinationButtonService destinationButtonService,
+    IIlluminatedButtonService illuminatedButtonService,
     IDirectionSelfControlLeverService directionSelfControlLeverService,
     IRouteCentralControlLeverService routeCentralControlLeverService,
     ITrackCircuitService trackCircuitService,
@@ -70,6 +72,7 @@ public class InterlockingService(
                 .ToList(),
 
             PhysicalButtons = destinationButtons,
+            IlluminatedButtons = await illuminatedButtonService.GetAllButtonData(),
 
             Directions = directions,
 
@@ -158,6 +161,12 @@ public class InterlockingService(
     {
         await using var mutex = await mutexRepository.AcquireAsync(nameof(InterlockingService));
         return await destinationButtonService.SetState(buttonData);
+    }
+
+    public async Task<IlluminatedButtonData> SetIlluminatedButtonState(IlluminatedButtonOperation operation)
+    {
+        await using var mutex = await mutexRepository.AcquireAsync(nameof(InterlockingService));
+        return await illuminatedButtonService.SetPressed(operation);
     }
 
     public async Task ResetRaisedButtonsAsync()

@@ -30,6 +30,9 @@ public class DataToInterlocking
     /// </summary>
     public List<DestinationButtonData> PhysicalButtons { get; set; }
 
+    /// <summary>角型点灯式ボタン（単灯・上下分割）の独立した状態。</summary>
+    public List<IlluminatedButtonData> IlluminatedButtons { get; set; } = [];
+
     /// <summary>
     /// 方向てこ情報リスト
     /// </summary>

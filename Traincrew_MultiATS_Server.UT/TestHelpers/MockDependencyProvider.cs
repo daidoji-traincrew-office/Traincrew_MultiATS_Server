@@ -115,6 +115,7 @@ public static class MockDependencyProvider
         services.AddScoped(_ => new Mock<ICTCPService>().Object);
         services.AddScoped(_ => new Mock<IDateTimeService>().Object);
         services.AddScoped(_ => new Mock<IDestinationButtonService>().Object);
+        services.AddScoped(_ => new Mock<IIlluminatedButtonService>().Object);
         services.AddScoped(_ => new Mock<IDirectionRouteService>().Object);
         services.AddScoped(_ => new Mock<IDirectionSelfControlLeverService>().Object);
         services.AddScoped(_ => new Mock<ILeverService>().Object);

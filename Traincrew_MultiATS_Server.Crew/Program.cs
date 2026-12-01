@@ -24,6 +24,7 @@ using Traincrew_MultiATS_Server.Initialization.JsonLoaders;
 using Traincrew_MultiATS_Server.Repositories.ClosedCircuitLockTrackCircuit;
 using Traincrew_MultiATS_Server.Repositories.Datetime;
 using Traincrew_MultiATS_Server.Repositories.DestinationButton;
+using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
 using Traincrew_MultiATS_Server.Repositories.Diagram;
 using Traincrew_MultiATS_Server.Repositories.DiagramTrain;
 using Traincrew_MultiATS_Server.Repositories.DirectionRoute;
@@ -558,6 +559,7 @@ public class Program
             .AddSingleton<ICacheGate, CacheGate>()
             .AddScoped<IDateTimeRepository, DateTimeRepository>()
             .AddScoped<IDestinationButtonRepository, DestinationButtonRepository>()
+            .AddScoped<IIlluminatedButtonRepository, IlluminatedButtonRepository>()
             .AddScoped<IDirectionRouteRepository, DirectionRouteRepository>()
             .AddScoped<IDirectionSelfControlLeverRepository, DirectionSelfControlLeverRepository>()
             .AddScoped<IGeneralRepository, GeneralRepository>()
@@ -605,6 +607,7 @@ public class Program
             .AddScoped<ICTCPService, CTCPService>()
             .AddScoped<IDateTimeService, DateTimeService>()
             .AddScoped<IDestinationButtonService, DestinationButtonService>()
+            .AddScoped<IIlluminatedButtonService, IlluminatedButtonService>()
             .AddScoped<IDirectionRouteService, DirectionRouteService>()
             .AddScoped<IDirectionSelfControlLeverService, DirectionSelfControlLeverService>()
             .AddScoped<IInterlockingService, InterlockingService>()
