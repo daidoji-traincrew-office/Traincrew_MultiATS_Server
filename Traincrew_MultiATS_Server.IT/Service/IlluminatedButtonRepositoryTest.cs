@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,12 +9,13 @@ using Traincrew_MultiATS_Server.IT.TestUtilities;
 using Traincrew_MultiATS_Server.Models;
 using Traincrew_MultiATS_Server.Repositories.Datetime;
 using Traincrew_MultiATS_Server.Repositories.IlluminatedButton;
+using Traincrew_MultiATS_Server.Repositories.Mutex;
 using Traincrew_MultiATS_Server.Services;
 
 namespace Traincrew_MultiATS_Server.IT.Service;
 
 [Collection("WebApplication")]
-public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory) : IAsyncLifetime
+public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory, ITestOutputHelper output) : IAsyncLifetime
 {
     private readonly IlluminatedButtonTestData _data = new(factory, "IT_IlluminatedButton_Repository");
 
@@ -119,6 +121,38 @@ public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory) : IA
     }
 
     [Theory]
+    [InlineData(IlluminatedButtonLamp.Single)]
+    [InlineData(IlluminatedButtonLamp.Upper)]
+    [InlineData(IlluminatedButtonLamp.Lower)]
+    public async Task LampChangesUseThreeCommandsAndPreserveOtherColumns(IlluminatedButtonLamp lamp)
+    {
+        await _data.CreateButtons(true, true, true);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IIlluminatedButtonRepository>();
+        var service = scope.ServiceProvider.GetRequiredService<IIlluminatedButtonService>();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await using var mutex = await scope.ServiceProvider.GetRequiredService<IMutexRepository>()
+            .AcquireAsync(nameof(InterlockingService), TestContext.Current.CancellationToken);
+        var name = lamp == IlluminatedButtonLamp.Single ? _data.SingleName : _data.SplitName;
+        var operatedAt = GetNow().Date.AddDays(2);
+        await repository.SetPressed(name, true, operatedAt);
+        foreach (var lit in new[] { false, true, false })
+        {
+            using (var counter = new DbCommandCounter(context))
+            {
+                var result = await service.SetLamp(name, lamp, lit);
+                // 型の検査SELECT、対象列UPDATE、応答SELECT。性能保証ではなく往復増加の回帰検知。
+                Assert.Equal(3, counter.Count);
+                Assert.True(result.IsPressed);
+                Assert.Equal(lamp == IlluminatedButtonLamp.Single ? lit : null, result.IsLit);
+                Assert.Equal(lamp == IlluminatedButtonLamp.Single ? null : lamp == IlluminatedButtonLamp.Upper ? lit : true, result.UpperIsLit);
+                Assert.Equal(lamp == IlluminatedButtonLamp.Single ? null : lamp == IlluminatedButtonLamp.Lower ? lit : true, result.LowerIsLit);
+            }
+            Assert.Equal(operatedAt, (await repository.GetByName(name))!.State.OperatedAt);
+        }
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -211,6 +245,33 @@ public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory) : IA
                 Assert.True(result.IsPressed);
                 Assert.Equal(2, counter.Count);
             }
+            // 同じ既存PostgreSQL基盤で測る。追加32件、逐次処理、準備とウォームアップを時間から除く。
+            // 共通mutexを取得する呼出契約に従う。待ち時間は計測に含めず、本番負荷や競合の保証には使わない。
+            await using var mutex = await scope.ServiceProvider.GetRequiredService<IMutexRepository>()
+                .AcquireAsync(nameof(InterlockingService), cancellationToken);
+            foreach (var lamp in new[] { IlluminatedButtonLamp.Single, IlluminatedButtonLamp.Upper, IlluminatedButtonLamp.Lower })
+            {
+                var name = lamp == IlluminatedButtonLamp.Single ? prefix + "0" : prefix + "1";
+                await service.SetLamp(name, lamp, false);
+                await service.SetLamp(name, lamp, true);
+                var elapsedMilliseconds = new List<double>();
+                for (var index = 0; index < 20; index++)
+                {
+                    using var counter = new DbCommandCounter(context);
+                    var started = Stopwatch.GetTimestamp();
+                    var result = await service.SetLamp(name, lamp, index % 2 != 0);
+                    elapsedMilliseconds.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                    Assert.Equal(3, counter.Count);
+                    Assert.Equal(index % 2 != 0, lamp switch
+                    {
+                        IlluminatedButtonLamp.Single => result.IsLit,
+                        IlluminatedButtonLamp.Upper => result.UpperIsLit,
+                        _ => result.LowerIsLit
+                    });
+                }
+                elapsedMilliseconds.Sort();
+                output.WriteLine($"灯更新計測: 追加設備32件、{lamp}、20回、各3コマンド、平均{elapsedMilliseconds.Average():F3}ms、中央値{(elapsedMilliseconds[9] + elapsedMilliseconds[10]) / 2:F3}ms、p95 {elapsedMilliseconds[18]:F3}ms、最大{elapsedMilliseconds[^1]:F3}ms。逐次・既存トランザクション内、mutex待ち・準備・ウォームアップを除く参考値。");
+            }
         }
         finally
         {
@@ -219,12 +280,17 @@ public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory) : IA
     }
 
     [Theory]
-    [InlineData("no_child")]
-    [InlineData("both_children")]
-    [InlineData("no_press")]
-    [InlineData("no_single_lamp")]
-    [InlineData("no_split_lamp")]
-    public async Task MalformedDefinitionsCannotDisappearOrBecomeOneTypeDuringRead(string defect)
+    [InlineData("no_child", false)]
+    [InlineData("no_child", true)]
+    [InlineData("both_children", false)]
+    [InlineData("both_children", true)]
+    [InlineData("no_press", false)]
+    [InlineData("no_press", true)]
+    [InlineData("no_single_lamp", false)]
+    [InlineData("no_single_lamp", true)]
+    [InlineData("no_split_lamp", false)]
+    [InlineData("no_split_lamp", true)]
+    public async Task MalformedDefinitionsRejectReadsAndOperationsWithoutUpdatingState(string defect, bool pressed)
     {
         await _data.CreateButtons(true, true, true);
         await using var scope = factory.Services.CreateAsyncScope();
@@ -240,6 +306,8 @@ public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory) : IA
         var name = defect == "no_split_lamp" ? _data.SplitName : _data.SingleName;
         try
         {
+            // 操作要求と逆の押下値にして、拒否前のUPDATEが誤って通れば確実に検出する。
+            await repository.SetPressed(name, !pressed, GetNow().Date.AddDays(2));
             switch (defect)
             {
                 case "no_child":
@@ -277,6 +345,20 @@ public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory) : IA
             var service = scope.ServiceProvider.GetRequiredService<IInterlockingService>();
             var error = await Assert.ThrowsAsync<InvalidOperationException>(service.SendData_Interlocking);
             Assert.Equal("Illuminated button definition or state is incomplete or ambiguous", error.Message);
+            // 異常形を実体化せず列で比較し、追跡済みオブジェクトからの読み戻しを避ける。
+            var pressQuery = context.IlluminatedButtonStates.Where(state => state.Name == name)
+                .Select(state => new { state.IsPressed, state.OperatedAt });
+            var singleQuery = context.Set<SingleIlluminatedButtonLampState>().Where(state => state.Name == name)
+                .Select(state => new { state.IsLit });
+            var splitQuery = context.Set<SplitIlluminatedButtonLampState>().Where(state => state.Name == name)
+                .Select(state => new { state.UpperIsLit, state.LowerIsLit });
+            var originalPress = await pressQuery.SingleOrDefaultAsync(cancellationToken);
+            var originalSingle = await singleQuery.SingleOrDefaultAsync(cancellationToken);
+            var originalSplit = await splitQuery.SingleOrDefaultAsync(cancellationToken);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetIlluminatedButtonState(new() { Name = name, IsPressed = pressed }));
+            Assert.Equal(originalPress, await pressQuery.SingleOrDefaultAsync(cancellationToken));
+            Assert.Equal(originalSingle, await singleQuery.SingleOrDefaultAsync(cancellationToken));
+            Assert.Equal(originalSplit, await splitQuery.SingleOrDefaultAsync(cancellationToken));
         }
         finally
         {

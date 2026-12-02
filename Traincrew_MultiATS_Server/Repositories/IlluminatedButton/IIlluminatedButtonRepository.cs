@@ -14,7 +14,10 @@ public interface IIlluminatedButtonRepository
     Task<ButtonDefinition?> GetByName(string name);
     Task<bool> SetPressed(string name, bool pressed, DateTime operatedAt);
     Task ResetPressedButtonsAsync(DateTime now);
+    /// <summary>単灯用の型で対象を限定し、state.Nameだけを参照してIsLitだけを更新する。渡された状態全体は保存しない。</summary>
     Task<bool> SetSingleLamp(SingleIlluminatedButtonLampState state, bool lit);
+    /// <summary>分割用の型で対象を限定し、state.Nameだけを参照してUpperIsLitだけを更新する。渡された状態全体は保存しない。</summary>
     Task<bool> SetUpperLamp(SplitIlluminatedButtonLampState state, bool lit);
+    /// <summary>分割用の型で対象を限定し、state.Nameだけを参照してLowerIsLitだけを更新する。渡された状態全体は保存しない。</summary>
     Task<bool> SetLowerLamp(SplitIlluminatedButtonLampState state, bool lit);
 }

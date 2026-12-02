@@ -57,6 +57,8 @@ public class IlluminatedButtonRepository(ApplicationDbContext context) : IIllumi
 
     private static ButtonDefinition ToDefinition(ButtonSnapshot row)
     {
+        // ValidateDefinitionsとSetPressedも同じ条件を保つ: 子が一方だけ、押下状態と対応する灯状態が存在すること。
+        // ここは取得結果、前者は更新0件時の分類、後者は不整合を更新しないSQL条件。変更時は3か所と異常形のITを照合する。
         if (row.Single == row.Split || row is { State: null }
             or { Single: true, SingleLamp: null } or { Split: true, SplitLamp: null })
         {
@@ -80,6 +82,7 @@ public class IlluminatedButtonRepository(ApplicationDbContext context) : IIllumi
 
     // TPTの兄弟テーブルの排他と従属状態の存在はマスター側の責務。
     // 不正なマスターを一方の型として黙って実体化せず、参照・操作を拒否する。
+    // ToDefinitionと同じ条件をSQLで判定する。SetPressedの更新0件を不整合と未登録に分類するために使う。
     private async Task ValidateDefinitions(IQueryable<ButtonDefinition> buttons)
     {
         var invalid = await buttons.Select(button => new
@@ -100,6 +103,7 @@ public class IlluminatedButtonRepository(ApplicationDbContext context) : IIllumi
     public async Task<bool> SetPressed(string name, bool pressed, DateTime operatedAt)
     {
         // 検査と更新を同じSQLで行う。不整合を更新してから応答側の検査で拒否してはいけない。
+        // ToDefinition/ValidateDefinitionsと同じ条件。押下状態の存在はUPDATE対象自体が保証し、子の排他と灯の存在をWHEREで保証する。
         var changed = await context.IlluminatedButtonStates
             .Where(state => state.Name == name)
             .Where(state =>

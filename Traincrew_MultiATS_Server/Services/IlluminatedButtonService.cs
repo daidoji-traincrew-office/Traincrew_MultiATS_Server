@@ -10,8 +10,13 @@ public interface IIlluminatedButtonService
 {
     Task<List<IlluminatedButtonData>> GetAllButtonData();
     Task<IlluminatedButtonData> GetState(string name);
+    /// <summary>押下・解放を更新する。呼出元でInterlockingServiceのmutexを取得する。</summary>
+    /// <remarks>応答は更新後の再読取結果で、更新と原子的ではない。他の更新を含む場合や、書込み後に読取だけ失敗する場合がある。</remarks>
     Task<IlluminatedButtonData> SetPressed(IlluminatedButtonOperation operation);
+    /// <summary>期限切れの押下を復帰する。呼出元でInterlockingServiceのmutexを取得する。</summary>
     Task ResetPressedButtonsAsync();
+    /// <summary>連動処理から一灯だけ更新する。呼出元でInterlockingServiceのmutexを取得する。</summary>
+    /// <remarks>型の検査、更新、応答の再読取は原子的ではない。応答は操作直後の確定値ではなく、エラーも未更新を保証しない。mutexは別プロセスのマスター変更を防がない。</remarks>
     Task<IlluminatedButtonData> SetLamp(string name, IlluminatedButtonLamp lamp, bool lit);
 }
 
