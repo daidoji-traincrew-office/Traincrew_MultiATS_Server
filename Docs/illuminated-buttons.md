@@ -102,6 +102,20 @@ DBの押下と時刻が変わっていないことを読み取りで確認する
 追加の合成設備32件を使う試験では、灯室ごとに2回のウォームアップ後、20回の逐次更新の平均・中央値・p95・最大時間を試験出力へ記録する。
 既存PostgreSQLのトランザクション内で計測し、設備準備、mutex待ち、コミットは含めない。各回の3コマンドも確認する。
 時間に合否閾値は設けず、実設備数、並行負荷、本番の応答時間や最適化の効果を保証する値には使わない。
+通常CIは元のログ詳細度で同じ試験を実行する。計測出力を読む場合は、検証用PostgreSQLを用意した上で対象試験だけを詳細表示する。
+
+```sh
+dotnet test Traincrew_MultiATS_Server.IT --configuration Release --filter FullyQualifiedName~SyntheticThirtyTwoButtonsStillUseOneReadAndTwoPressCommands --logger "console;verbosity=detailed"
+```
+
+`667aaee424fc717ea0ecda44216b01d5d21a7cd8` の[CI計測ログ](https://github.com/daidoji-traincrew-office/Traincrew_MultiATS_Server/actions/runs/46890783166/job/143494042596)で得た参考値を残す。各灯20回、全回3コマンド。上記の測定条件の値であり、本番性能や改善率を示すものではない。
+
+| 灯 | 平均(ms) | 中央値(ms) | p95(ms) | 最大(ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 単灯 | 3.363 | 3.365 | 3.513 | 4.366 |
+| 上灯 | 2.465 | 2.445 | 2.611 | 2.618 |
+| 下灯 | 2.476 | 2.504 | 2.556 | 2.594 |
+
 サービスUTでは復帰処理の成功・片側失敗・両側失敗と、両例外の保持・mutex解放を確認する。
 読み取り方式の同等性試験だけは、通常登録できない子なし／両子をテスト専用の平坦なEFマッピングで用意する。
 DIリポジトリで準備した専用名に限定し、既存IT接続のトランザクション内で状態欠落も作り、個別・一覧と

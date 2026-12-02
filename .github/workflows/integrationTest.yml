@@ -71,8 +71,7 @@ jobs:
 
       - name: Run Integration Tests
         working-directory: ./Traincrew_MultiATS_Server.IT
-        # 成功した試験の灯更新計測もログに残す。DB構成と試験対象は変えない。
-        run: dotnet test --no-build --configuration Release --filter "FullyQualifiedName!~InterlockingLogicTest" --logger "console;verbosity=detailed"
+        run: dotnet test --no-build --configuration Release --filter "FullyQualifiedName!~InterlockingLogicTest"
       - name: Output Database Logs
         # 何故かログを出すとITが通るのでこうしている
         if: always()
