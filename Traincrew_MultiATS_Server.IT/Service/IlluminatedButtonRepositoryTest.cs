@@ -145,8 +145,8 @@ public class IlluminatedButtonRepositoryTest(WebApplicationFixture factory, ITes
                 Assert.Equal(3, counter.Count);
                 Assert.True(result.IsPressed);
                 Assert.Equal(lamp == IlluminatedButtonLamp.Single ? lit : null, result.IsLit);
-                Assert.Equal(lamp == IlluminatedButtonLamp.Single ? null : lamp == IlluminatedButtonLamp.Upper ? lit : true, result.UpperIsLit);
-                Assert.Equal(lamp == IlluminatedButtonLamp.Single ? null : lamp == IlluminatedButtonLamp.Lower ? lit : true, result.LowerIsLit);
+                Assert.Equal(lamp == IlluminatedButtonLamp.Single ? null : lamp != IlluminatedButtonLamp.Upper || lit, result.UpperIsLit);
+                Assert.Equal(lamp == IlluminatedButtonLamp.Single ? null : lamp != IlluminatedButtonLamp.Lower || lit, result.LowerIsLit);
             }
             Assert.Equal(operatedAt, (await repository.GetByName(name))!.State.OperatedAt);
         }
