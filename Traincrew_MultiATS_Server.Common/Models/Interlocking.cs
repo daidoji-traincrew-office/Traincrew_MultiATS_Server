@@ -30,6 +30,9 @@ public class DataToInterlocking
     /// </summary>
     public List<DestinationButtonData> PhysicalButtons { get; set; }
 
+    /// <summary>仮のボタン式てこに使う、進路と既存操作設備の対応・確保状態。</summary>
+    public List<InterlockingRouteData> Routes { get; set; } = [];
+
     /// <summary>
     /// 方向てこ情報リスト
     /// </summary>

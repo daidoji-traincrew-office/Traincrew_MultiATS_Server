@@ -10,6 +10,8 @@ using RouteData = RouteData;
 
 public interface IRouteService
 {
+    Task<List<InterlockingRouteData>> GetInterlockingRoutes();
+
     Task<List<RouteData>> GetActiveRoutes();
     Task<List<RouteData>> GetAllRoutes();
 
@@ -21,6 +23,8 @@ public interface IRouteService
 
 public class RouteService(IRouteRepository routeRepository) : IRouteService
 {
+    public Task<List<InterlockingRouteData>> GetInterlockingRoutes() => routeRepository.GetInterlockingRoutes();
+
     private static RouteData ToRouteData(Route route)
     {
         return new()

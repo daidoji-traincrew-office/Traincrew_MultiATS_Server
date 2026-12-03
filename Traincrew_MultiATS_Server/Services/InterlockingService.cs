@@ -34,7 +34,8 @@ public class InterlockingService(
     ISwitchingMachineService switchingMachineService,
     IDirectionRouteService directionRouteService,
     IMutexRepository mutexRepository,
-    IServerService serverService) : IInterlockingService
+    IServerService serverService,
+    IRouteService routeService) : IInterlockingService
 {
     public async Task<DataToInterlocking> SendData_Interlocking()
     {
@@ -70,6 +71,8 @@ public class InterlockingService(
                 .ToList(),
 
             PhysicalButtons = destinationButtons,
+
+            Routes = await routeService.GetInterlockingRoutes(),
 
             Directions = directions,
 
