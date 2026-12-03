@@ -4,6 +4,9 @@ namespace Traincrew_MultiATS_Server.Repositories.Route;
 
 public interface IRouteRepository
 {
+    /// <summary>てこ・着点の対応と進路確保状態を一括取得する。状態欠落はnullで保持する。</summary>
+    Task<List<InterlockingRouteData>> GetInterlockingRoutes();
+
     /// <summary>
     /// IDから進路を取得する
     /// </summary>

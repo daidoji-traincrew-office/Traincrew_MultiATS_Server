@@ -11,6 +11,21 @@ public class RouteRepository(ApplicationDbContext context) : IRouteRepository
     public Task<List<Models.Route>> GetAllWithStateAsync(CancellationToken cancellationToken) =>
         context.Routes.Include(r => r.RouteState).ToListAsync(cancellationToken);
 
+    public Task<List<InterlockingRouteData>> GetInterlockingRoutes()
+    {
+        return context.RouteLeverDestinationButtons
+            .Join(context.Routes, binding => binding.RouteId, route => route.Id,
+                (binding, route) => new InterlockingRouteData
+                {
+                    RouteName = route.Name,
+                    LeverName = binding.Lever.Name,
+                    LeverState = binding.Direction == LR.Left ? LCR.Left : LCR.Right,
+                    DestinationButtonName = binding.DestinationButtonName,
+                    IsRouteSecured = route.RouteState == null ? null : route.RouteState.IsRouteSecured
+                })
+            .ToListAsync();
+    }
+
     public async Task<List<Models.Route>> GetByIdsWithState(List<ulong> ids)
     {
         return await context.Routes
