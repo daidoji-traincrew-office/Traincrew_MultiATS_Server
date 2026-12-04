@@ -33,6 +33,11 @@ public class InterlockingHub(IInterlockingService interlockingService) : Hub<IIn
         return await interlockingService.SetPhysicalKeyLeverData(keyLeverData, memberId);
     }
 
+    public async Task<IlluminatedButtonData> SetIlluminatedButtonState(IlluminatedButtonOperation operation)
+    {
+        return await interlockingService.SetIlluminatedButtonState(operation);
+    }
+
     public async Task<DestinationButtonData> SetDestinationButtonState(DestinationButtonData buttonData)
     {
         return await interlockingService.SetDestinationButtonState(buttonData);

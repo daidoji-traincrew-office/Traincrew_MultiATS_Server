@@ -39,6 +39,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<RouteLeverDestinationButton> RouteLeverDestinationButtons { get; set; }
     public DbSet<SwitchingMachineRoute> SwitchingMachineRoutes { get; set; }
     public DbSet<Lever> Levers { get; set; }
+    public DbSet<IlluminatedButton> IlluminatedButtons { get; set; }
+    public DbSet<IlluminatedButtonState> IlluminatedButtonStates { get; set; }
     public DbSet<DestinationButton> DestinationButtons { get; set; }
     public DbSet<DestinationButtonState> DestinationButtonStates { get; set; }
     public DbSet<SignalRoute> SignalRoutes { get; internal set; }
@@ -145,6 +147,23 @@ public class ApplicationDbContext : DbContext
             .HasOne(l => l.LeverState)
             .WithOne()
             .HasForeignKey<LeverState>(ls => ls.Id);
+        modelBuilder.Entity<IlluminatedButton>().UseTptMappingStrategy();
+        modelBuilder.Entity<IlluminatedButton>()
+            .HasOne(button => button.State)
+            .WithOne()
+            .HasForeignKey<IlluminatedButtonState>(state => state.Name);
+        modelBuilder.Entity<SingleIlluminatedButton>()
+            .HasOne(button => button.LampState)
+            .WithOne()
+            .HasForeignKey<SingleIlluminatedButtonLampState>(state => state.Name);
+        modelBuilder.Entity<SplitIlluminatedButton>()
+            .HasOne(button => button.LampState)
+            .WithOne()
+            .HasForeignKey<SplitIlluminatedButtonLampState>(state => state.Name);
+        modelBuilder.Entity<IlluminatedButton>()
+            .HasOne<Station>()
+            .WithMany()
+            .HasForeignKey(button => button.StationId);
         modelBuilder.Entity<DestinationButton>()
             .HasOne(db => db.DestinationButtonState)
             .WithOne()
